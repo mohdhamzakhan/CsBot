@@ -302,5 +302,7 @@ public sealed class CoinSwitchClient : IDisposable
         using var d = await SendAsync(HttpMethod.Delete, "/trade/api/v2/futures/order", null,
             new Dictionary<string, object> { ["exchange"] = FuturesExchange, ["order_id"] = orderId }, ct);
     }
+
+
     public void Dispose() => _http.Dispose();
 }

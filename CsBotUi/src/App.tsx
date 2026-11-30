@@ -334,6 +334,7 @@ function Workspace({ onLogout, onAgents }: { onLogout?: () => void; onAgents: ()
                 <main>
                     <ChartPanel candles={chartCandles} overlays={bt?.overlays ?? []} fills={bt?.fills ?? []} splitTime={opt?.trainEnd ?? null} levels={[...triggerLines, ...positionLines]} intervalSec={data.intervalMin * 60} live={live} liveError={liveErr}
                         loading={chartLoading} error={chartErr} title={data.symbol} subtitle={`${tfLabel} · ${futures ? 'USDT perpetual' : 'spot'}`}
+                        protection={trader?.protection?.length && trader.symbol === data.symbol && trader.market === data.market ? trader.protection : bt?.protection ?? []}
                         viewKey={dataKey} onNewBar={() => loadChart(true)} onReload={() => loadChart(false)} height={vp.chartH} indHeight={vp.indH} />
                     <PositionStrip trader={trader} session={session} quote={quote} onManage={() => nav('trade')} />
                     <PositionCheck trader={trader} wallet={wallet} chartSymbol={data.symbol} />

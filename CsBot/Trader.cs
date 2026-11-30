@@ -20,6 +20,7 @@ public sealed class TraderConfig
     public RiskLimits Risk { get; init; } = new(0, 0, 1, 0);
     public int PricePrecision { get; init; } = 0;
     public int QtyPrecision { get; init; } = 5;
+
 }
 
 public static class GateStore
@@ -306,7 +307,7 @@ public sealed class Trader
 
     private readonly string _reqJson; private long? _posOpenedAt; private string _lastSaved = "";
     private readonly object _persistLock = new(); private readonly SemaphoreSlim _execLock = new(1, 1);
-
+    public ProtectionSegment[] ProtectionLevels() => Protection.Snapshot(_strat, 40);   // the last 40 protected trades, safe to read while the trader runs
     public Trader(TraderConfig cfg, Func<int, CancellationToken, Task<List<Candle>>> fetch, CoinSwitchClient? cs, Func<IStrategy> factory, double band,
         Func<CancellationToken, Task<double>>? priceFeed = null, string requestJson = "", ExecutorState? restore = null, long? posOpenedAt = null)
     {
@@ -566,6 +567,7 @@ public sealed class Trader
             lastBar = _lastBar == default ? null : (long?)new DateTimeOffset(_lastBar, TimeSpan.Zero).ToUnixTimeSeconds(),
             nextDecision = _lastBar == default ? null : (long?)(new DateTimeOffset(_lastBar, TimeSpan.Zero).ToUnixTimeSeconds() + 2L * _cfg.IntervalMin * 60),
             targetWeight = _target,
+            protection = ProtectionLevels(),
             account = _ex.Snapshot(Mark),
             strategyName = StrategyInfo.Describe(_cfg.StrategyId, _cfg.Params, _cfg.Code, _band).Name,
             config = Details,

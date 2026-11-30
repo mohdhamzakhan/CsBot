@@ -1134,3 +1134,52 @@
             outline: 2px solid var(--ink);
             outline-offset: -2px;
         }
+
+/* chart legend for protective levels */
+.a-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    padding: 6px 14px 10px;
+    font: 10.5px var(--mono);
+    color: var(--muted);
+    align-items: center;
+}
+
+    .a-legend span {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+    }
+
+    .a-legend i {
+        display: inline-block;
+        width: 16px;
+        height: 0;
+        border-top: 2px solid;
+        background: none !important;
+    }
+
+    .a-legend span:nth-child(1) i {
+        border-color: #8793ab;
+        border-top-style: dotted;
+    }
+
+    .a-legend span:nth-child(2) i {
+        border-color: #ef5350;
+        border-top-style: dashed;
+    }
+
+    .a-legend span:nth-child(3) i {
+        border-color: #26a69a;
+        border-top-style: dashed;
+    }
+
+    .a-legend span:nth-child(4) i {
+        border-color: #f5a623;
+    }
+
+    .a-legend em {
+        font-style: normal;
+        color: var(--dim);
+    }

@@ -10,6 +10,8 @@ import ScannerPanel from './ScannerPanel'
 import { DAYS_FOR, TIMEFRAMES } from './TopBar'
 import ProtectionFields, { activeProtect } from './ProtectionFields'
 import type { Protect } from './ProtectionFields'
+import SizingFields, { activeSizing, sizingIncomplete } from './SizingFields'
+import type { Sizing } from './SizingFields'
 
 const tfName = (m: number) => TIMEFRAMES.find(t => t[0] === m)?.[1] ?? `${m}m`
 const fmt = (x: number, d = 2) => x.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })
@@ -80,6 +82,8 @@ function AddDialog({ quote, onClose, onDone }: { quote: string | null; onClose: 
     const [tf, setTf] = useState(60)
     const [capital, setCapital] = useState(inr ? 10000 : 100)
     const [lev, setLev] = useState<number | null>(null)   // futures: no default, you choose
+    const [autoOn, setAutoOn] = useState(false)            // position size: fixed (signal x leverage) or automatic (by risk)
+    const [sizing, setSizing] = useState<Sizing>({})
     const [prot, setProt] = useState<Protect>(inr ? {} : { guardPct: 80 })   // visible and editable: exit at 80% of the way to liquidation
     const [name, setName] = useState('')
     const [builtins, setBuiltins] = useState<StrategyDef[]>([])
@@ -107,7 +111,7 @@ function AddDialog({ quote, onClose, onDone }: { quote: string | null; onClose: 
             const sym = symbol.trim().toUpperCase()
             const data: MarketRef = { market, exchange: market === 'futures' ? 'EXCHANGE_2' : sym.endsWith('/USDT') ? 'c2c1' : 'coinswitchx', symbol: sym, intervalMin: tf, days: 30 }
             const costs = market === 'spot' ? (fee != null ? { fee } : undefined) : { leverage: lev as number }
-            const protect = activeProtect(prot)
+            const protect = { ...activeProtect(prot), ...activeSizing(autoOn, sizing) }
             if (tab === 'team') await agentsApi.preset({ data, costs, capital, picks: team, protect })
             else {
                 let strategy: StrategyIn
@@ -148,6 +152,7 @@ function AddDialog({ quote, onClose, onDone }: { quote: string | null; onClose: 
                         </div>
                     </div>)}
 
+                <SizingFields variant="astra" on={autoOn} setOn={setAutoOn} values={sizing} onChange={setSizing} maxLev={market === 'futures' ? lev : 1} capital={capital} quote={market === 'spot' ? (symbol.toUpperCase().split('/')[1] ?? 'INR') : 'USDT'} />
                 <ProtectionFields variant="astra" values={prot} onChange={setProt} lev={market === 'futures' ? lev : 1} />
 
                 {tab === 'one' && (<>
@@ -171,7 +176,7 @@ function AddDialog({ quote, onClose, onDone }: { quote: string | null; onClose: 
 
                 {market === 'spot' && fee != null && <div className="a-note">Using your real spot fee: {fee}% (+ GST).</div>}
                 {err && <div className="a-err" style={{ marginTop: 10 }}>{err}</div>}
-                <button className="a-btn main" style={{ width: '100%', marginTop: 14 }} disabled={busy || capital <= 0 || (market === 'futures' && !lev) || (tab === 'team' && team.length === 0)} onClick={submit}>
+                <button className="a-btn main" style={{ width: '100%', marginTop: 14 }} disabled={busy || capital <= 0 || (market === 'futures' && !lev) || sizingIncomplete(autoOn, sizing) || (tab === 'team' && team.length === 0)} onClick={submit}>
                     {busy ? 'Starting...' : tab === 'team' ? `Launch ${team.length} agent${team.length === 1 ? '' : 's'}` : 'Launch agent'}
                 </button>
             </div>
@@ -411,7 +416,8 @@ export default function AgentsPage({ onBack }: { onBack: () => void }) {
                                         <small>{tfName(fa.data.intervalMin)} &middot; {fa.name}{agents.length > 1 ? ' (tap an agent below)' : ''}</small>
                                         {agents.length > 1 && <button className="a-btn tiny" onClick={() => setMarkAll(v => !v)}>{markAll ? 'Trades: all agents' : `Trades: ${fa.name} only`}</button>}
                                     </div>
-                                    <AgentChart data={fa.data} marks={marks} height={narrow ? 230 : 330} onLive={setLv} />
+                                    <AgentChart data={fa.data} marks={marks} protection={fa.protect} height={narrow ? 230 : 330} onLive={setLv} />
+                                    <div className="a-legend"><span><i style={{ background: '#8793ab' }} />entry</span><span><i style={{ background: '#ef5350' }} />stop loss</span><span><i style={{ background: '#26a69a' }} />take profit</span><span><i style={{ background: '#f5a623' }} />trailing stop</span><em>for {fa.name}&rsquo;s trades; the open trade&rsquo;s levels are labelled on the price axis</em></div>
                                 </>) : <div className="a-empty">No agent selected.</div>}
                             </Panel>
 

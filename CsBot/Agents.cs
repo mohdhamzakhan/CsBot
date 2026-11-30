@@ -128,7 +128,9 @@ public sealed class AgentManager
         double bpy = 365.25 * 1440 / r.Data.IntervalMin;
         var (cleanParams, protect) = ProtectionSpec.Split(r.Strategy.Params);                                                                  // stop / take-profit settings travel inside the strategy's settings
         var (factory0, band) = StrategyRegistry.Create(r.Strategy.Id, cleanParams, r.Strategy.Rules, m, bpy, 1, r.Strategy.Code);              // strategy weights stay within 1x ...
-        var factory = Protection.Apply(Leverage.Apply(factory0, lev), protect);                                                                // ... YOUR leverage scales the position, then the protection sees its real size
+        var auto = AutoSizeSpec.FromParams(r.Strategy.Params, lev, r.Capital, MinOrders.For(m, r.Data.Symbol)?.MinQty ?? 0);                   // automatic risk-based sizing, if chosen
+        var sized = auto.On ? AutoSize.Apply(factory0, auto) : Leverage.Apply(factory0, lev);                                                 // ... either the program sizes it by risk (up to your max leverage), or signal x YOUR leverage
+        var factory = Protection.Apply(sized, protect);                                                                                        // ... then the protection sees its real size
         var cfg = new TraderConfig
         {
             Mode = "paper",
@@ -380,6 +382,7 @@ public sealed class AgentManager
                 log = t.LogTail(8),
                 newestCandle = t.NewestSeen == default ? (long?)null : Unix(t.NewestSeen),
                 checkAgeSec = t.CheckAgeSec,
+                protect = t.ProtectionLevels(),
                 curve
             };
         }).ToList();

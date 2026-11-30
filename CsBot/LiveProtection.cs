@@ -31,6 +31,22 @@ public sealed partial class LiveExecutor
     internal static TimeSpan RetryDelay = TimeSpan.FromSeconds(2);
     private const string SlTag = "csbot-sl-", TpTag = "csbot-tp-";
     private string _slId = "", _tpId = "";
+    private int _setLev;                                      // the leverage currently set on the exchange for this symbol
+
+    /// <summary>Automatic sizing is on (autoRisk set): the exchange leverage is chosen per trade instead of always the maximum.</summary>
+    internal bool AutoSized => _cfg.Market == Market.Futures && StrategyRegistry.Num(_cfg.Params, "autoRisk", 0) > 0;
+
+    /// <summary>Before opening a new position: set the LOWEST exchange leverage that fits it. Position margin is notional / leverage, so a lower
+    /// setting holds more of your capital as margin and puts liquidation further away. (Not changed while a position is open.)</summary>
+    internal async Task EnsureLeverageAsync(double targetUnits, double price, double maxLev, CancellationToken ct)
+    {
+        if (!AutoSized || Units != 0 || targetUnits == 0) return;
+        int need = (int)Math.Clamp(Math.Ceiling(Math.Abs(targetUnits) * price / _cfg.Capital - 1e-9), 1, Math.Max(1, Math.Floor(maxLev)));
+        if (need == _setLev) return;
+        await Guard($"set leverage {need}x on {_cfg.Symbol}", async () => { await _cs.FuturesSetLeverageAsync(_cfg.Symbol, need, ct); return true; }, ct, label: "SETUP FAILED");
+        _setLev = need;
+        _log($"MARGIN: leverage set to {need}x, the lowest that fits this position, so more of your capital is held as margin and liquidation is further away.");
+    }
 
     private ProtectionSpec Spec => ProtectionSpec.FromParams(_cfg.Params);
     internal bool UseExchangeStops => _cfg.Market == Market.Futures && Spec.ExchangeOrders && Spec.Any;

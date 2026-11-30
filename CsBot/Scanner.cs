@@ -195,7 +195,8 @@ public sealed class ScannerManager
                         var (cleanP, protect) = ProtectionSpec.Split(strat.Params);
                         try { (factory, band) = StrategyRegistry.Create(strat.Id, cleanP, null, m, bpy, 1, strat.Code); }
                         catch (ArgumentException) { continue; }          // invalid combination (e.g. fast EMA >= slow EMA)
-                        factory = Protection.Apply(Leverage.Apply(factory, lev), protect);
+                        var auto = AutoSizeSpec.FromParams(strat.Params, lev, r.Capital, MinOrders.For(m, sym)?.MinQty ?? 0);
+                        factory = Protection.Apply(auto.On ? AutoSize.Apply(factory, auto) : Leverage.Apply(factory, lev), protect);
                         string ptxt = string.Join(" \u00B7 ", v.Select(x => $"{x.Key} {x.Value:0.##}"));
                         string raw = $"{m}|{sym}|{tf}|{pick}|{ptxt}";
                         string id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)))[..10].ToLowerInvariant();

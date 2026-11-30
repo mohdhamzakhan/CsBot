@@ -28,16 +28,35 @@ public static class Api
         if (c == null) return d;
         return new CostConfig
         {
-            Market = m, TakerFeePct = c.Fee ?? d.TakerFeePct, GstPct = c.Gst ?? d.GstPct, SlippagePct = c.Slippage ?? d.SlippagePct,
-            TdsPct = c.Tds ?? d.TdsPct, FundingPer8hPct = c.Funding ?? d.FundingPer8hPct, MaxLeverage = c.Leverage ?? d.MaxLeverage
+            Market = m,
+            TakerFeePct = c.Fee ?? d.TakerFeePct,
+            GstPct = c.Gst ?? d.GstPct,
+            SlippagePct = c.Slippage ?? d.SlippagePct,
+            TdsPct = c.Tds ?? d.TdsPct,
+            FundingPer8hPct = c.Funding ?? d.FundingPer8hPct,
+            MaxLeverage = c.Leverage ?? d.MaxLeverage
         };
     }
 
     private static object Metrics(BacktestResult r) => new
     {
-        name = r.Strategy, startEquity = r.StartEquity, finalEquity = N(r.FinalEquity), returnPct = N(r.TotalReturnPct), postTaxReturnPct = N(r.PostTaxReturnPct),
-        cagrPct = N(r.CagrPct), sharpe = N(r.Sharpe), maxDrawdownPct = N(r.MaxDrawdownPct), trades = r.Trades, fees = N(r.FeesPaid), slippage = N(r.SlippagePaid),
-        tdsWithheld = N(r.TdsWithheld), funding = N(r.FundingPaid), turnover = N(r.Turnover), feeDragPct = N(r.FeeDragPct), estTax = N(r.EstTax), busted = r.Busted
+        name = r.Strategy,
+        startEquity = r.StartEquity,
+        finalEquity = N(r.FinalEquity),
+        returnPct = N(r.TotalReturnPct),
+        postTaxReturnPct = N(r.PostTaxReturnPct),
+        cagrPct = N(r.CagrPct),
+        sharpe = N(r.Sharpe),
+        maxDrawdownPct = N(r.MaxDrawdownPct),
+        trades = r.Trades,
+        fees = N(r.FeesPaid),
+        slippage = N(r.SlippagePaid),
+        tdsWithheld = N(r.TdsWithheld),
+        funding = N(r.FundingPaid),
+        turnover = N(r.Turnover),
+        feeDragPct = N(r.FeeDragPct),
+        estTax = N(r.EstTax),
+        busted = r.Busted
     };
 
     /// <summary>Only the local machine's own browser may change keys (guards against other sites / DNS-rebinding tricks).</summary>
@@ -64,7 +83,9 @@ public static class Api
     private static object[] ScriptOverlays(ScriptStrategy ss, List<Candle> c) =>
         ss.Plots.Select(p => (object)new
         {
-            name = p.Name, color = p.Color, pane = p.Pane,
+            name = p.Name,
+            color = p.Color,
+            pane = p.Pane,
             points = Enumerable.Range(0, Math.Min(p.Values.Length, c.Count)).Where(i => double.IsFinite(p.Values[i]))
                 .Select(i => new { t = T(c[i].Time), v = Math.Round(p.Values[i], 6) }).ToArray()
         }).ToArray();
@@ -77,27 +98,33 @@ public static class Api
         switch (id)
         {
             case "trend_ema":
-                { int f = (int)StrategyRegistry.Num(p, "fast", 20), s = (int)StrategyRegistry.Num(p, "slow", 100);
-                  res.Add(Line($"EMA {f}", "#f5a623", Ema(c, f), f)); res.Add(Line($"EMA {s}", "#4a90e2", Ema(c, s), s)); break; }
+                {
+                    int f = (int)StrategyRegistry.Num(p, "fast", 20), s = (int)StrategyRegistry.Num(p, "slow", 100);
+                    res.Add(Line($"EMA {f}", "#f5a623", Ema(c, f), f)); res.Add(Line($"EMA {s}", "#4a90e2", Ema(c, s), s)); break;
+                }
             case "donchian":
-                { int en = (int)StrategyRegistry.Num(p, "entry", 55), ex = (int)StrategyRegistry.Num(p, "exit", 20);
-                  var up = new double[c.Count]; var lo = new double[c.Count];
-                  for (int i = 0; i < c.Count; i++)
-                  { up[i] = i >= en ? Enumerable.Range(i - en, en).Max(k => c[k].High) : double.NaN; lo[i] = i >= ex ? Enumerable.Range(i - ex, ex).Min(k => c[k].Low) : double.NaN; }
-                  res.Add(Line($"High {en}", "#f5a623", up, en)); res.Add(Line($"Low {ex}", "#4a90e2", lo, ex)); break; }
+                {
+                    int en = (int)StrategyRegistry.Num(p, "entry", 55), ex = (int)StrategyRegistry.Num(p, "exit", 20);
+                    var up = new double[c.Count]; var lo = new double[c.Count];
+                    for (int i = 0; i < c.Count; i++)
+                    { up[i] = i >= en ? Enumerable.Range(i - en, en).Max(k => c[k].High) : double.NaN; lo[i] = i >= ex ? Enumerable.Range(i - ex, ex).Min(k => c[k].Low) : double.NaN; }
+                    res.Add(Line($"High {en}", "#f5a623", up, en)); res.Add(Line($"Low {ex}", "#4a90e2", lo, ex)); break;
+                }
             case "rules" when rules != null:
-                { var rs = RuleSet.FromJson(rules.Value);
-                  var ops = rs.EntryLong.Concat(rs.ExitLong).Concat(rs.EntryShort).Concat(rs.ExitShort).SelectMany(x => new[] { x.Left, x.Right })
-                      .Where(o => o.Kind is "ema" or "sma").GroupBy(o => (o.Kind, o.Period)).Select(g => g.Key).Take(3).ToList();
-                  string[] cols = { "#f5a623", "#4a90e2", "#bd10e0" }; int k = 0;
-                  foreach (var (kind, per) in ops)
-                  {
-                      double[] v;
-                      if (kind == "ema") v = Ema(c, per);
-                      else { v = new double[c.Count]; for (int i = 0; i < c.Count; i++) v[i] = i + 1 >= per ? Enumerable.Range(i + 1 - per, per).Average(j => c[j].Close) : double.NaN; }
-                      res.Add(Line($"{kind.ToUpper()} {per}", cols[k++ % 3], v, per));
-                  }
-                  break; }
+                {
+                    var rs = RuleSet.FromJson(rules.Value);
+                    var ops = rs.EntryLong.Concat(rs.ExitLong).Concat(rs.EntryShort).Concat(rs.ExitShort).SelectMany(x => new[] { x.Left, x.Right })
+                        .Where(o => o.Kind is "ema" or "sma").GroupBy(o => (o.Kind, o.Period)).Select(g => g.Key).Take(3).ToList();
+                    string[] cols = { "#f5a623", "#4a90e2", "#bd10e0" }; int k = 0;
+                    foreach (var (kind, per) in ops)
+                    {
+                        double[] v;
+                        if (kind == "ema") v = Ema(c, per);
+                        else { v = new double[c.Count]; for (int i = 0; i < c.Count; i++) v[i] = i + 1 >= per ? Enumerable.Range(i + 1 - per, per).Average(j => c[j].Close) : double.NaN; }
+                        res.Add(Line($"{kind.ToUpper()} {per}", cols[k++ % 3], v, per));
+                    }
+                    break;
+                }
         }
         return res.ToArray();
     }
@@ -115,7 +142,9 @@ public static class Api
         app.MapGet("/api/keys/status", (HttpContext http) => new
         {
             canEditKeys = IsLocal(http),
-            hasKeys = CoinSwitchClient.HasEnvKeys, source = KeyStore.Source, savePath = KeyStore.DefaultPath,
+            hasKeys = CoinSwitchClient.HasEnvKeys,
+            source = KeyStore.Source,
+            savePath = KeyStore.DefaultPath,
             apiKeyPreview = KeyStore.Mask(Environment.GetEnvironmentVariable("CS_API_KEY")),
             canRemove = KeyStore.Source != null && KeyStore.Source != "environment"
         });
@@ -174,7 +203,8 @@ public static class Api
 
         app.MapGet("/api/costs/defaults", () => new
         {
-            spot = CostConfig.DefaultSpot, futures = CostConfig.DefaultFutures,
+            spot = CostConfig.DefaultSpot,
+            futures = CostConfig.DefaultFutures,
             notes = "Percentages. Spot fee default is the conservative worst case; use 'Load my fee' to read your real tier. Futures TDS defaults to 0 until you confirm how it applies to derivatives."
         });
 
@@ -302,8 +332,14 @@ public static class Api
                     equity = res.Equity.Select((v, i) => new { t = T(candles[i].Time), v = Math.Round(v, 2) }),
                     benchEquity = bench.Equity.Select((v, i) => new { t = T(candles[i].Time), v = Math.Round(v, 2) }),
                     fills = res.Fills.Select(f => new { t = T(f.Time), side = f.Side, price = f.Price, qty = f.Qty }),
-                    metrics = Metrics(res), benchmark = Metrics(bench), walkForward = wf.Select(x => N(x)), gate = new { pass, reason = why },
-                    costs = cost, warmupBars = factory().WarmupBars, intervalSec = r.Data.IntervalMin * 60
+                    metrics = Metrics(res),
+                    protection = Protection.Snapshot(strat, 400),
+                    benchmark = Metrics(bench),
+                    walkForward = wf.Select(x => N(x)),
+                    gate = new { pass, reason = why },
+                    costs = cost,
+                    warmupBars = factory().WarmupBars,
+                    intervalSec = r.Data.IntervalMin * 60
                 });
             }
             catch (Exception e) { return Fail(e); }

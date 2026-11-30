@@ -6,17 +6,21 @@ import type { Candle, LiveTick, MarketRef } from './api'
 import { nextForming } from './liveCandle'
 import type { Forming } from './liveCandle'
 import { DAYS_FOR } from './TopBar'
+import { addProtectionSeries } from './protectionLayer'
+import type { ProtSeg } from './protectionLayer'
 
 export type Mark = { t: number; side: string; name: string; color: string }
-type Props = { data: MarketRef; marks: Mark[]; height: number; onLive?: (t: LiveTick | null) => void }
+type Props = { data: MarketRef; marks: Mark[]; height: number; onLive?: (t: LiveTick | null) => void; protection?: ProtSeg[] }
 
 const precisionFor = (p: number) => (p >= 100000 ? 0 : p >= 1000 ? 2 : p >= 1 ? 4 : 6)
 
 /** Candles for one agent's market, the live forming candle, and an arrow for every trade the agents made on it. */
-export default function AgentChart({ data, marks, height, onLive }: Props) {
+export default function AgentChart({ data, marks, height, onLive, protection }: Props) {
     const el = useRef<HTMLDivElement>(null)
     const chart = useRef<IChartApi | null>(null)
     const series = useRef<ISeriesApi<'Candlestick'> | null>(null)
+    const layer = useRef<ReturnType<typeof addProtectionSeries> | null>(null)   // entry / stop loss / take profit / trailing stop lines
+    const protRef = useRef<ProtSeg[]>([])
     const candles = useRef<Candle[]>([])
     const forming = useRef<Forming | null>(null)
     const req = useRef(0)
@@ -25,6 +29,11 @@ export default function AgentChart({ data, marks, height, onLive }: Props) {
     marksRef.current = marks
     const key = `${data.market}|${data.exchange}|${data.symbol}|${data.intervalMin}`
     const onLiveRef = useRef(onLive); onLiveRef.current = onLive
+
+    const drawProt = () => {
+        const cs = candles.current, lastT = forming.current?.t ?? (cs.length ? cs[cs.length - 1].t : 0)
+        layer.current?.set(protRef.current, lastT)
+    }
 
     const applyMarks = () => {
         const s = series.current, cs = candles.current
@@ -52,7 +61,7 @@ export default function AgentChart({ data, marks, height, onLive }: Props) {
             series.current.setData(r.candles.map(c => ({ time: c.t as UTCTimestamp, open: c.o, high: c.h, low: c.l, close: c.c })))
             forming.current = null
             if (resetView && chart.current) { const n = r.candles.length; chart.current.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 110), to: n + 6 }) }
-            applyMarks()
+            applyMarks(); drawProt()
         } catch { /* the page shows its own errors; the chart just stays as it was */ }
     }
 
@@ -67,7 +76,8 @@ export default function AgentChart({ data, marks, height, onLive }: Props) {
         })
         chart.current = c
         series.current = c.addCandlestickSeries({ upColor: '#1b9a7f', downColor: '#d6455d', borderVisible: false, wickUpColor: '#1b9a7f', wickDownColor: '#d6455d' })
-        return () => { c.remove(); chart.current = null; series.current = null }
+        layer.current = addProtectionSeries(c, series.current)
+        return () => { layer.current?.remove(); layer.current = null; c.remove(); chart.current = null; series.current = null }
     }, [])
 
     // history: reload whenever the market or timeframe changes
@@ -88,6 +98,7 @@ export default function AgentChart({ data, marks, height, onLive }: Props) {
                 const f = nextForming(cs[cs.length - 1], prev, lv.price, lv.bar, data.intervalMin * 60, Date.now() / 1000)
                 forming.current = f
                 try { s.update({ time: f.t as UTCTimestamp, open: f.o, high: f.h, low: f.l, close: f.c }) } catch { /* older than the newest bar */ }
+                if (!prev || prev.t !== f.t) drawProt()                    // a new candle began: extend the lines of the open trade to it
                 if (prev && prev.t !== f.t) loadCandles(false)            // a bar just closed: fetch its final values
             } catch { if (alive) onLiveRef.current?.(null) }
         }
@@ -95,6 +106,9 @@ export default function AgentChart({ data, marks, height, onLive }: Props) {
         return () => { alive = false; clearInterval(id) }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [key])
+
+    // protective levels
+    useEffect(() => { protRef.current = protection ?? []; drawProt() /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [protection])
 
     // arrows for agent trades
     useEffect(() => { applyMarks() /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [marks])

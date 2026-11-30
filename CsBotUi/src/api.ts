@@ -1,3 +1,4 @@
+import type { ProtSeg } from './protectionLayer'
 export type Market = 'spot' | 'futures'
 export type StrategyParam = { key: string; label: string; value: number; default: number }
 export type StrategyDesc = { id: string; name: string; description: string; parameters: StrategyParam[]; code: string | null }
@@ -76,6 +77,7 @@ export type Metrics = {
 export type BacktestResp = {
     candles: Candle[]; overlays: Overlay[]; equity: Pt[]; benchEquity: Pt[]; fills: FillPt[]
     intervalSec: number; metrics: Metrics; benchmark: Metrics; walkForward: (number | null)[]; gate: { pass: boolean; reason: string }; warmupBars: number
+    protection?: ProtSeg[]
 }
 
 export type TraderStatus = {
@@ -85,6 +87,7 @@ export type TraderStatus = {
     targetWeight?: number; account?: Record<string, number | boolean | string>
     fills?: { t: number; side: string; price: number; qty: number; fee: number }[]; log?: string[]
     newestCandle?: number | null
+    protection?: ProtSeg[]
 }
 
 export async function call<T>(path: string, body?: unknown, method?: string): Promise<T> {
