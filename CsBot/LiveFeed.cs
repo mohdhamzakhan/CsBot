@@ -18,33 +18,107 @@ public static class LiveFeed
     private static readonly ConcurrentDictionary<string, Entry> _ticks = new();
     private static readonly ConcurrentDictionary<string, BarEntry> _bars = new();
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new();
-
-    public static async Task<LiveTick> GetAsync(Market m, string exchange, string symbol, int intervalMin, CancellationToken ct)
+    private static readonly Dictionary<string, DateTime> _lastTry = new();
+    public static async Task<LiveTick> GetAsync(
+        Market m,
+        string exchange,
+        string symbol,
+        int intervalMin,
+        CancellationToken ct)
     {
         string key = $"{m}|{exchange}|{symbol}|{intervalMin}";
-        if (_ticks.TryGetValue(key, out var hit) && DateTime.UtcNow - hit.At < TimeSpan.FromMilliseconds(1500)) return hit.Tick;
+
+        if (_ticks.TryGetValue(key, out var hit) &&
+            DateTime.UtcNow - hit.At < TimeSpan.FromMilliseconds(1500))
+            return hit.Tick;
+
         var gate = _locks.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
+
         await gate.WaitAsync(ct);
+
         try
         {
-            if (_ticks.TryGetValue(key, out hit) && DateTime.UtcNow - hit.At < TimeSpan.FromMilliseconds(1500)) return hit.Tick;
-            if (!CoinSwitchClient.HasEnvKeys) throw new InvalidOperationException("Set CS_API_KEY and CS_SECRET_KEY to see live prices.");
+            if (_ticks.TryGetValue(key, out hit) &&
+                DateTime.UtcNow - hit.At < TimeSpan.FromMilliseconds(1500))
+                return hit.Tick;
+
+            // Check whether this key was recently attempted
+            string tryKey = key;
+
+            bool recentlyTried;
+
+            lock (_lastTry)
+            {
+                recentlyTried =
+                    _lastTry.TryGetValue(tryKey, out var t) &&
+                    DateTime.UtcNow - t < TimeSpan.FromSeconds(60);
+            }
+
+            if (recentlyTried)
+            {
+                // Return cached tick if available
+                if (_ticks.TryGetValue(key, out hit))
+                    return hit.Tick;
+            }
+
+            if (!CoinSwitchClient.HasEnvKeys)
+                throw new InvalidOperationException(
+                    "Set CS_API_KEY and CS_SECRET_KEY to see live prices.");
+
+            // Record attempt timestamp before fetching
+            lock (_lastTry)
+            {
+                _lastTry[tryKey] = DateTime.UtcNow;
+            }
+
             var cs = CoinSwitchClient.Shared;
+
             LiveTick tick = m == Market.Spot
                 ? ParseSpot(await cs.SpotTickerAsync(exchange, symbol, ct))
                 : ParseFutures(await cs.FuturesTickerAsync(symbol, ct));
+
             if (m == Market.Spot && (tick.Bid == null || tick.Ask == null))
-            {   // the spot ticker reports 0 for bid/ask, so read the best prices from the order book instead
-                try { var (bid, ask) = BestBidAsk(await cs.SpotDepthAsync(exchange, symbol, ct)); tick = tick with { Bid = bid, Ask = ask }; }
-                catch (Exception e) when (e is not OperationCanceledException) { /* leave them blank */ }
+            {
+                // The spot ticker reports 0 for bid/ask,
+                // so read the best prices from the order book instead.
+                try
+                {
+                    var (bid, ask) = BestBidAsk(
+                        await cs.SpotDepthAsync(exchange, symbol, ct));
+
+                    tick = tick with { Bid = bid, Ask = ask };
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    // Leave them blank
+                }
             }
-            if (tick.Price <= 0) throw new InvalidOperationException("The exchange returned no price for " + symbol);
-            if (tick.At <= 0) tick = tick with { At = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() };
-            tick = tick with { Bar = await FormingBarAsync(cs, m, exchange, symbol, intervalMin, key, ct) };
+
+            if (tick.Price <= 0)
+                throw new InvalidOperationException(
+                    "The exchange returned no price for " + symbol);
+
+            if (tick.At <= 0)
+                tick = tick with
+                {
+                    At = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                };
+
+            tick = tick with
+            {
+                Bar = await FormingBarAsync(
+                    cs, m, exchange, symbol, intervalMin,
+                    key, tick.Price, ct)
+            };
+
             _ticks[key] = new Entry(DateTime.UtcNow, tick);
+
             return tick;
         }
-        finally { gate.Release(); }
+        finally
+        {
+            gate.Release();
+        }
     }
 
     private static double Num(JsonElement e, string n) => CoinSwitchClient.Num(e, n);
@@ -87,20 +161,45 @@ public static class LiveFeed
             t.TryGetProperty("next_funding_timestamp", out _) ? (long)Num(t, "next_funding_timestamp") : null, null);
 
     /// <summary>Best effort: ask for the last couple of candles; if the newest has not closed yet it is the forming bar.</summary>
-    private static async Task<LiveBar?> FormingBarAsync(CoinSwitchClient cs, Market m, string exchange, string symbol, int intervalMin, string key, CancellationToken ct)
+    private sealed class Forming
     {
-        if (_bars.TryGetValue(key, out var b) && DateTime.UtcNow - b.At < TimeSpan.FromSeconds(10)) return b.Bar;
-        LiveBar? bar = null;
-        try
+        public long T; public double O, H, L, C;
+        public bool FromExchange;          // true once the open came from the candles endpoint
+        public DateTime LastSeedTry;
+    }
+    private static readonly ConcurrentDictionary<string, Forming> _forming = new();
+
+    /// <summary>Forming candle built from the ticker. The candles endpoint is called at most once per bar (plus one retry a minute if that call failed).</summary>
+    private static async Task<LiveBar?> FormingBarAsync(CoinSwitchClient cs, Market m, string exchange, string symbol,
+        int intervalMin, string key, double price, CancellationToken ct)
+    {
+        long stepSec = intervalMin * 60L;
+        long start = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / stepSec * stepSec;   // 5m / 15m bars start on exact multiples
+        var f = _forming.GetOrAdd(key, _ => new Forming());
+
+        if (f.T != start)                                   // a new bar has begun: reset
         {
-            var now = DateTime.UtcNow; var step = TimeSpan.FromMinutes(intervalMin);
-            var c = await cs.GetCandlesAsync(m, exchange, symbol, intervalMin, now - step * 2, now, null, ct);
-            var last = c.LastOrDefault();
-            if (last.Time != default && last.Time + step > now)
-                bar = new LiveBar(new DateTimeOffset(DateTime.SpecifyKind(last.Time, DateTimeKind.Utc)).ToUnixTimeSeconds(), last.Open, last.High, last.Low, last.Close);
+            double prevClose = f.C;                         // the last price of the previous bar is the best guess for this open
+            f.T = start; f.FromExchange = false; f.LastSeedTry = default;
+            f.O = prevClose > 0 ? prevClose : price; f.H = Math.Max(f.O, price); f.L = Math.Min(f.O, price); f.C = price;
         }
-        catch { /* the ticker alone is enough to animate the chart */ }
-        _bars[key] = new BarEntry(DateTime.UtcNow, bar);
-        return bar;
+
+        if (!f.FromExchange && DateTime.UtcNow - f.LastSeedTry > TimeSpan.FromSeconds(60))
+        {
+            f.LastSeedTry = DateTime.UtcNow;
+            try
+            {
+                var now = DateTime.UtcNow; var step = TimeSpan.FromMinutes(intervalMin);
+                var c = await cs.GetCandlesAsync(m, exchange, symbol, intervalMin, now - step * 2, now, null, ct);
+                long startMs = start * 1000;
+                foreach (var k in c)
+                    if (new DateTimeOffset(DateTime.SpecifyKind(k.Time, DateTimeKind.Utc)).ToUnixTimeSeconds() == start)
+                    { f.O = k.Open; f.H = k.High; f.L = k.Low; f.FromExchange = true; break; }
+            }
+            catch (Exception e) when (e is not OperationCanceledException) { /* keep the ticker-built bar; retry in a minute */ }
+        }
+
+        f.H = Math.Max(f.H, price); f.L = Math.Min(f.L, price); f.C = price;
+        return new LiveBar(f.T, f.O, f.H, f.L, f.C);
     }
 }

@@ -487,7 +487,8 @@ public sealed class Trader
                         finally { _execLock.Release(); }
                     }
                     _target = dec.TargetWeight; _lastBar = c.Time; _lastPrice = c.Close; if (_mark <= 0) _mark = c.Close;
-                    Log($"New closed bar {c.Time:yyyy-MM-dd HH:mm} close {c.Close} -> target weight {_target:F2}");
+                    Log($"New closed bar {c.Time:yyyy-MM-dd HH:mm} close {c.Close} -> target weight {_target:F2}" +
+    (LocalBars.WasLocal(LocalBars.Key(_cfg.Market, _cfg.Exchange, _cfg.Symbol, _cfg.IntervalMin), c.Time) ? "  [built from the live price: CoinSwitch's candle was late]" : ""));
                     //await ExecuteAsync(ct);
                     if (c.Time != recent[^1].Time) continue;                         // catching up: the strategy sees every bar, but we only trade on the newest
                     double ageMin = (DateTime.UtcNow - (c.Time + step)).TotalMinutes;

@@ -34,7 +34,12 @@ public static class CandleStore
             Save(file, cached);
         }
         else if (cached.Count == 0) throw new InvalidOperationException("No cached candles and CS_API_KEY / CS_SECRET_KEY are not set.");
-        return cached.Where(c => c.Time >= wantFrom).ToList();
+        var result = cached.Where(c => c.Time >= wantFrom).ToList();
+        int before = result.Count;
+        result = FillGaps(result, step);
+        if (result.Count != before)
+            Console.WriteLine($"[candles] {symbol} {intervalMin}m: filled {result.Count - before} missing candles");
+        return result;
     }
 
     public static List<Candle> Load(string file)
@@ -49,7 +54,21 @@ public static class CandleStore
         }
         return list;
     }
-
+    public static List<Candle> FillGaps(List<Candle> src, TimeSpan step, int maxFill = 200)
+    {
+        if (src.Count < 2) return src;
+        var res = new List<Candle>(src.Count) { src[0] };
+        for (int i = 1; i < src.Count; i++)
+        {
+            var prev = res[^1];
+            int missing = (int)((src[i].Time - prev.Time) / step) - 1;
+            if (missing > 0 && missing <= maxFill)          // a huge gap is probably an outage: leave it visible
+                for (int k = 1; k <= missing; k++)
+                    res.Add(new Candle(prev.Time + step * k, prev.Close, prev.Close, prev.Close, prev.Close, 0));
+            res.Add(src[i]);
+        }
+        return res;
+    }
     public static void Save(string file, IEnumerable<Candle> candles)
     {
         var sb = new StringBuilder("time,open,high,low,close,volume\n");

@@ -145,8 +145,16 @@ public sealed class AgentManager
             Cost = cost,
             Capital = r.Capital
         };
-        return new Trader(cfg, (n, ct) => AgentCandles.GetAsync(m, cfg.Exchange, cfg.Symbol, cfg.IntervalMin, n, ct), null, factory, band,
-            ct => AgentPrices.GetAsync(m, cfg.Exchange, cfg.Symbol, ct), "", restore);   // empty request json: the single-trader session files are NOT touched
+        string lk = LocalBars.Key(m, cfg.Exchange, cfg.Symbol, cfg.IntervalMin);
+        return new Trader(cfg,
+            async (n, ct) =>
+            {   // CoinSwitch's closed candles arrive late: continue them with bars built from the live price (see LocalBars.cs)
+                var c = await AgentCandles.GetAsync(m, cfg.Exchange, cfg.Symbol, cfg.IntervalMin, n, ct);
+                return n <= 20 ? LocalBars.Merge(lk, cfg.IntervalMin, c, DateTime.UtcNow) : c;
+            },
+            null, factory, band,
+            async ct => { double px = await AgentPrices.GetAsync(m, cfg.Exchange, cfg.Symbol, ct); LocalBars.Record(lk, cfg.IntervalMin, px, DateTime.UtcNow); return px; },
+            "", restore);   // empty request json: the single-trader session files are NOT touched
     }
 
     // ---------------- lifecycle ----------------

@@ -20,16 +20,34 @@ public static class TraderFactory
         var risk = r.Risk ?? new RiskIn(0, 0, 1, 0);
         var cfg = new TraderConfig
         {
-            Mode = r.Mode == "live" ? "live" : "paper", Market = m, Exchange = r.Data.Exchange, Symbol = r.Data.Symbol, IntervalMin = r.Data.IntervalMin,
-            StrategyId = r.Strategy.Id, Params = r.Strategy.Params, Rules = r.Strategy.Rules, Code = r.Strategy.Code, Cost = cost, Capital = r.Capital,
+            Mode = r.Mode == "live" ? "live" : "paper",
+            Market = m,
+            Exchange = r.Data.Exchange,
+            Symbol = r.Data.Symbol,
+            IntervalMin = r.Data.IntervalMin,
+            StrategyId = r.Strategy.Id,
+            Params = r.Strategy.Params,
+            Rules = r.Strategy.Rules,
+            Code = r.Strategy.Code,
+            Cost = cost,
+            Capital = r.Capital,
             Risk = new RiskLimits(risk.MaxOrderNotional, risk.MaxPositionNotional, risk.MaxLeverage, risk.DailyLossPct),
-            PricePrecision = r.PricePrecision ?? 0, QtyPrecision = r.QtyPrecision ?? 5
+            PricePrecision = r.PricePrecision ?? 0,
+            QtyPrecision = r.QtyPrecision ?? 5
         };
         var cs = CoinSwitchClient.FromEnv();
         if (!cs.KeyMatchesSecret) { cs.Dispose(); throw new InvalidOperationException("Your secret key does not match your API key."); }
+        string lk = LocalBars.Key(m, cfg.Exchange, cfg.Symbol, cfg.IntervalMin);
         return new Trader(cfg,
-            (n, ct) => cs.GetCandlesAsync(m, cfg.Exchange, cfg.Symbol, cfg.IntervalMin, DateTime.UtcNow.AddMinutes(-(n + 2.0) * cfg.IntervalMin), DateTime.UtcNow, null, ct),
-            cs, factory, band, null, requestJson, restore, posOpenedAt) { Owned = cs };
+            async (n, ct) =>
+            {   // CoinSwitch's closed candles arrive late: continue them with bars built from the live price (LocalBars.cs)
+                var c = await cs.GetCandlesAsync(m, cfg.Exchange, cfg.Symbol, cfg.IntervalMin, DateTime.UtcNow.AddMinutes(-(n + 2.0) * cfg.IntervalMin), DateTime.UtcNow, null, ct);
+                return n <= 20 ? LocalBars.Merge(lk, cfg.IntervalMin, c, DateTime.UtcNow) : c;
+            },
+            cs, factory, band,
+            async ct => { double px = (await LiveFeed.GetAsync(m, cfg.Exchange, cfg.Symbol, cfg.IntervalMin, ct)).Price; LocalBars.Record(lk, cfg.IntervalMin, px, DateTime.UtcNow); return px; },
+            requestJson, restore, posOpenedAt)
+        { Owned = cs };
     }
 }
 
@@ -47,10 +65,23 @@ public static class SessionResume
         var pos = SessionStore.LoadPosition();
         return new
         {
-            exists = true, mode = s.Mode, market = req.Data.Market, symbol = req.Data.Symbol, strategy = req.Strategy.Id, intervalMin = req.Data.IntervalMin,
-            strategyName = StrategyInfo.Describe(req.Strategy.Id, req.Strategy.Params, req.Strategy.Code).Name, strategyInfo = StrategyInfo.Describe(req.Strategy.Id, req.Strategy.Params, req.Strategy.Code), capital = req.Capital,
-            wasRunning = s.WasRunning, savedAt = s.SavedAt, hasPosition = pos != null, side = pos?.Side, units = pos?.Units, entryPrice = pos?.EntryPrice,
-            openedAt = pos?.OpenedAt, requiresConfirm = s.Mode == "live"
+            exists = true,
+            mode = s.Mode,
+            market = req.Data.Market,
+            symbol = req.Data.Symbol,
+            strategy = req.Strategy.Id,
+            intervalMin = req.Data.IntervalMin,
+            strategyName = StrategyInfo.Describe(req.Strategy.Id, req.Strategy.Params, req.Strategy.Code).Name,
+            strategyInfo = StrategyInfo.Describe(req.Strategy.Id, req.Strategy.Params, req.Strategy.Code),
+            capital = req.Capital,
+            wasRunning = s.WasRunning,
+            savedAt = s.SavedAt,
+            hasPosition = pos != null,
+            side = pos?.Side,
+            units = pos?.Units,
+            entryPrice = pos?.EntryPrice,
+            openedAt = pos?.OpenedAt,
+            requiresConfirm = s.Mode == "live"
         };
     }
 
