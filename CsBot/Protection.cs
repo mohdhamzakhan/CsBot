@@ -19,9 +19,9 @@ namespace CsBot;
 // when a candle has closed; for protection that rests on the exchange, see LiveProtection.cs.
 // ============================================================================================
 
-public sealed record ProtectionSpec(double StopPct, double TakePct, double TrailPct, double GuardPct, bool ExchangeOrders)
+public sealed record ProtectionSpec(double StopPct, double TakePct, double TrailPct, double GuardPct, bool ExchangeOrders, bool ReenterAfterTake = false)
 {
-    public static readonly string[] Keys = { "stopPct", "takePct", "trailPct", "guardPct", "exchStops", "autoRisk", "autoAtr", "autoMaxNotional", "autoRR", "autoMin" };   // includes the automatic-sizing settings so they travel and are stripped together
+    public static readonly string[] Keys = { "stopPct", "takePct", "trailPct", "guardPct", "exchStops", "reTake", "autoRisk", "autoAtr", "autoMaxNotional", "autoRR", "autoMin" };   // includes the automatic-sizing settings so they travel and are stripped together
     public bool Any => StopPct > 0 || TakePct > 0 || TrailPct > 0 || GuardPct > 0;
 
     public static ProtectionSpec FromParams(Dictionary<string, JsonElement>? p)
@@ -30,7 +30,7 @@ public sealed record ProtectionSpec(double StopPct, double TakePct, double Trail
         double stop = StrategyRegistry.Num(p, "stopPct", 0), take = StrategyRegistry.Num(p, "takePct", 0);
         if (auto > 0 && stop == 0) stop = auto;                       // automatic sizing: the stop risks what you chose (the volatility stop can only be tighter)
         if (auto > 0 && take == 0 && rr > 0) take = auto * rr;        // take profit as a multiple of the risk
-        return new(stop, take, StrategyRegistry.Num(p, "trailPct", 0), StrategyRegistry.Num(p, "guardPct", 0), StrategyRegistry.Num(p, "exchStops", 0) > 0);
+        return new(stop, take, StrategyRegistry.Num(p, "trailPct", 0), StrategyRegistry.Num(p, "guardPct", 0), StrategyRegistry.Num(p, "exchStops", 0) > 0, StrategyRegistry.Num(p, "reTake", 0) > 0);
     }
 
     public void Validate()
@@ -170,7 +170,7 @@ public sealed class ProtectedStrategy : IStrategy
                 kind = tl > 0 && (_stop == 0 || (lg ? tl > _stop : tl < _stop)) ? "trail" : "stop";
             }
             else if (takeHit) { exit = lg ? Math.Max(c.Open, _take) : Math.Min(c.Open, _take); kind = "take"; }
-            if (exit != null) { CloseSegment(t, kind, exit.Value); _blocked = _dir; _dir = 0; _stop = _take = _trail = 0; w = 0; }
+            if (exit != null) { CloseSegment(t, kind, exit.Value); _blocked = kind == "take" && _p.ReenterAfterTake ? 0 : _dir; _dir = 0; _stop = _take = _trail = 0; w = 0; }
             else if (_trail > 0) { _extreme = lg ? Math.Max(_extreme, c.High) : Math.Min(_extreme, c.Low); TrackTrail(t); }
         }
 

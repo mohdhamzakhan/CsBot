@@ -1,63 +1,118 @@
-import { LineStyle, LineType } from 'lightweight-charts'
-import type { IChartApi, IPriceLine, ISeriesApi, LineData, UTCTimestamp, WhitespaceData } from 'lightweight-charts'
+import { LineStyle } from 'lightweight-charts'
+import type { IChartApi, IPriceLine, ISeriesPrimitivePaneRenderer, ISeriesPrimitivePaneView, ISeriesApi, ISeriesPrimitive, SeriesAttachedParameter, Time, UTCTimestamp } from 'lightweight-charts'
 
 /** One protected trade as the server reports it. Times are unix seconds of the candle; t1 = 0 while the trade is open. */
 export type ProtSeg = {
-    t0: number; t1: number; dir: number; entry: number; stop: number; take: number
-    exit: string                    // 'stop' | 'take' | 'trail' | 'signal' | '' (open)
-    exitPrice: number; trail: number[][]   // trail: [time, trailing-stop level] once per candle
+  t0: number; t1: number; dir: number; entry: number; stop: number; take: number
+  exit: string                    // 'stop' | 'take' | 'trail' | 'signal' | '' (open)
+  exitPrice: number; trail: number[][]   // trail: [time, trailing-stop level] once per candle
 }
-type P = LineData | WhitespaceData
-export type ProtSeries = { entry: P[]; stop: P[]; take: P[]; trail: P[] }
 
-export const PROT_COLORS = { entry: '#8793ab', stop: '#ef5350', take: '#26a69a', trail: '#f5a623' }
+export const PROT_COLORS = { entry: '#8793ab', stop: '#ef5350', take: '#26a69a', trail: '#f5a623', signal: '#8793ab' }
+
+export type Kind = 'entry' | 'stop' | 'take' | 'trail'
+export type Path2D_ = { kind: Kind; pts: [number, number][] }
+export type Mark2D = { x: number; y: number; exit: string }
 
 /**
- * Points for the four lines. Each trade is drawn from its entry to its exit (an open trade to the newest candle).
- * A point with only a time is a gap, so lines never join one trade to the next. Times strictly increase inside a series.
+ * Turns trades into drawing instructions in chart coordinates. EVERY level of EVERY trade is its own path, so nothing is ever joined across trades
+ * (the chart library draws a straight line between consecutive points of a series, which is why this is not done with line series).
+ * toX / toY convert a time / price to a coordinate, or null when it is off the loaded data. A trade that starts before the loaded candles is drawn from the left edge.
  */
-export function buildProtectionSeries(segs: ProtSeg[], lastTime: number): ProtSeries {
-    const out: ProtSeries = { entry: [], stop: [], take: [], trail: [] }
-    const last: Record<keyof ProtSeries, number> = { entry: -1, stop: -1, take: -1, trail: -1 }
-    const push = (k: keyof ProtSeries, t: number, v?: number) => {
-        const time = Math.max(t, last[k] + 1)
-        last[k] = time
-        out[k].push(v == null ? { time: time as UTCTimestamp } : { time: time as UTCTimestamp, value: v })
+export function layoutProtection(segs: ProtSeg[], lastTime: number, toX: (t: number) => number | null, toY: (p: number) => number | null): { paths: Path2D_[]; marks: Mark2D[] } {
+  const paths: Path2D_[] = [], marks: Mark2D[] = []
+  for (const g of segs) {
+    const x1 = toX(g.t1 > 0 ? g.t1 : lastTime)
+    if (x1 == null) continue
+    const x0 = toX(g.t0) ?? 0
+    if (x1 < x0) continue
+    const flat = (kind: 'entry' | 'stop' | 'take', price: number) => {
+      if (!(price > 0)) return
+      const y = toY(price); if (y == null) return
+      paths.push({ kind, pts: [[x0, y], [x1, y]] })
     }
-    for (const g of [...segs].sort((a, b) => a.t0 - b.t0)) {
-        const end = Math.max(g.t1 > 0 ? g.t1 : lastTime, g.t0 + 1)
-        const level = (k: 'entry' | 'stop' | 'take', v: number) => { if (v > 0) { push(k, g.t0, v); push(k, end, v); push(k, end + 1) } }
-        level('entry', g.entry); level('stop', g.stop); level('take', g.take)
-        const tr = g.trail.filter(p => p[1] > 0)
-        if (tr.length) {
-            for (const [t, v] of tr) push('trail', t, v)
-            const tail = tr[tr.length - 1]
-            if (end > tail[0]) push('trail', end, tail[1])            // carry the last trailing level on to the exit (or the newest candle)
-            push('trail', end + 1)
-        }
+    flat('entry', g.entry); flat('stop', g.stop); flat('take', g.take)
+
+    const tr = g.trail.filter(p => p[1] > 0).map(p => ({ x: toX(p[0]), y: toY(p[1]) })).filter((p): p is { x: number; y: number } => p.x != null && p.y != null)
+    if (tr.length) {
+      const pts: [number, number][] = [[Math.max(x0, tr[0].x), tr[0].y]]
+      for (let i = 1; i < tr.length; i++) { pts.push([tr[i].x, tr[i - 1].y]); pts.push([tr[i].x, tr[i].y]) }   // steps: the level changes at the candle, not before it
+      const last = tr[tr.length - 1]
+      if (x1 > last.x) pts.push([x1, last.y])                                                                  // carry the last level on to the exit (or the newest candle)
+      paths.push({ kind: 'trail', pts })
     }
-    return out
+    if (g.t1 > 0 && g.exit && g.exitPrice > 0) { const y = toY(g.exitPrice); if (y != null) marks.push({ x: x1, y, exit: g.exit }) }
+  }
+  return { paths, marks }
 }
 
-/** Adds the four lines to a chart. Call set() whenever the trades or the newest candle change. */
+type Ctx2D = Pick<CanvasRenderingContext2D, 'beginPath' | 'moveTo' | 'lineTo' | 'stroke' | 'arc' | 'fill' | 'setLineDash' | 'save' | 'restore'> & { strokeStyle: unknown; fillStyle: unknown; lineWidth: number }
+
+/** Draws the instructions. `pr` = pixel ratios, so lines are the same thickness on every screen. */
+export function drawProtection(ctx: Ctx2D, hpr: number, vpr: number, g: { paths: Path2D_[]; marks: Mark2D[] }) {
+  ctx.save()
+  for (const p of g.paths) {
+    if (p.pts.length < 2) continue
+    ctx.beginPath()
+    ctx.strokeStyle = PROT_COLORS[p.kind]
+    ctx.lineWidth = Math.max(1, Math.round(1.2 * vpr))
+    ctx.setLineDash(p.kind === 'stop' || p.kind === 'take' ? [6 * hpr, 4 * hpr] : p.kind === 'entry' ? [2 * hpr, 4 * hpr] : [])
+    ctx.moveTo(p.pts[0][0] * hpr, p.pts[0][1] * vpr)
+    for (let i = 1; i < p.pts.length; i++) ctx.lineTo(p.pts[i][0] * hpr, p.pts[i][1] * vpr)
+    ctx.stroke()
+  }
+  ctx.setLineDash([])
+  for (const m of g.marks) {                                       // a dot where the trade ended, coloured by what ended it
+    ctx.beginPath()
+    ctx.fillStyle = m.exit === 'stop' ? PROT_COLORS.stop : m.exit === 'take' ? PROT_COLORS.take : m.exit === 'trail' ? PROT_COLORS.trail : PROT_COLORS.signal
+    ctx.arc(m.x * hpr, m.y * vpr, 3.5 * hpr, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  ctx.restore()
+}
+
+type Target = { useBitmapCoordinateSpace<T>(f: (scope: { context: CanvasRenderingContext2D; horizontalPixelRatio: number; verticalPixelRatio: number }) => T): T | undefined }
+
+class ProtPrimitive implements ISeriesPrimitive<Time> {
+  segs: ProtSeg[] = []; lastTime = 0
+  private chart: IChartApi | null = null
+  private series: ISeriesApi<'Candlestick'> | null = null
+  private request: (() => void) | null = null
+
+  attached(p: SeriesAttachedParameter<Time>) { this.chart = p.chart as IChartApi; this.series = p.series as ISeriesApi<'Candlestick'>; this.request = p.requestUpdate }
+  detached() { this.chart = null; this.series = null; this.request = null }
+  refresh() { this.request?.() }
+
+  private readonly renderer: ISeriesPrimitivePaneRenderer = {
+    draw: (target: Target) => {
+      const chart = this.chart, series = this.series
+      if (!chart || !series || this.segs.length === 0) return
+      const ts = chart.timeScale()
+      const geo = layoutProtection(this.segs, this.lastTime, t => ts.timeToCoordinate(t as UTCTimestamp), p => series.priceToCoordinate(p))
+      target.useBitmapCoordinateSpace(s => drawProtection(s.context, s.horizontalPixelRatio, s.verticalPixelRatio, geo))
+    },
+  } as ISeriesPrimitivePaneRenderer
+  private readonly view: ISeriesPrimitivePaneView = { zOrder: () => 'top', renderer: () => this.renderer }
+  paneViews() { return [this.view] }
+}
+
+/** Adds the entry / stop loss / take profit / trailing stop layer to a chart. Call set() whenever the trades or the newest candle change. */
 export function addProtectionSeries(chart: IChartApi, main: ISeriesApi<'Candlestick'>) {
-    const mk = (color: string, lineStyle: LineStyle, steps = false) =>
-        chart.addLineSeries({ color, lineWidth: 1, lineStyle, lineType: steps ? LineType.WithSteps : LineType.Simple, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false })
-    const s = { entry: mk(PROT_COLORS.entry, LineStyle.Dotted), stop: mk(PROT_COLORS.stop, LineStyle.Dashed), take: mk(PROT_COLORS.take, LineStyle.Dashed), trail: mk(PROT_COLORS.trail, LineStyle.Solid, true) }
-    let lines: IPriceLine[] = []
-    const clearLines = () => { lines.forEach(l => { try { main.removePriceLine(l) } catch { /* already gone */ } }); lines = [] }
-    return {
-        set(segs: ProtSeg[], lastTime: number) {
-            const b = buildProtectionSeries(segs, lastTime)
-            s.entry.setData(b.entry); s.stop.setData(b.stop); s.take.setData(b.take); s.trail.setData(b.trail)
-            clearLines()
-            const open = segs.find(g => g.t1 === 0)               // the trade that is open right now: label its levels on the price axis
-            if (!open) return
-            const add = (price: number, color: string, title: string) => { if (price > 0) lines.push(main.createPriceLine({ price, color, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title })) }
-            add(open.stop, PROT_COLORS.stop, 'stop loss'); add(open.take, PROT_COLORS.take, 'take profit')
-            const tl = open.trail.length ? open.trail[open.trail.length - 1][1] : 0
-            add(tl, PROT_COLORS.trail, 'trailing stop')
-        },
-        remove() { clearLines(); try { Object.values(s).forEach(x => chart.removeSeries(x)) } catch { /* chart already removed */ } },
-    }
+  const prim = new ProtPrimitive()
+  main.attachPrimitive(prim)
+  let lines: IPriceLine[] = []
+  const clearLines = () => { lines.forEach(l => { try { main.removePriceLine(l) } catch { /* already gone */ } }); lines = [] }
+  return {
+    set(segs: ProtSeg[], lastTime: number) {
+      prim.segs = segs; prim.lastTime = lastTime; prim.refresh()
+      clearLines()
+      const open = segs.find(g => g.t1 === 0)               // the trade that is open right now: label its levels on the price axis
+      if (!open) return
+      const add = (price: number, color: string, title: string) => { if (price > 0) lines.push(main.createPriceLine({ price, color, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title })) }
+      add(open.stop, PROT_COLORS.stop, 'stop loss'); add(open.take, PROT_COLORS.take, 'take profit')
+      const tl = open.trail.length ? open.trail[open.trail.length - 1][1] : 0
+      add(tl, PROT_COLORS.trail, 'trailing stop')
+    },
+    remove() { clearLines(); try { main.detachPrimitive(prim) } catch { /* chart already removed */ } },
+  }
 }

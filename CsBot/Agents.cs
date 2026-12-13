@@ -150,7 +150,7 @@ public sealed class AgentManager
             async (n, ct) =>
             {   // CoinSwitch's closed candles arrive late: continue them with bars built from the live price (see LocalBars.cs)
                 var c = await AgentCandles.GetAsync(m, cfg.Exchange, cfg.Symbol, cfg.IntervalMin, n, ct);
-                return n <= 20 ? LocalBars.Merge(lk, cfg.IntervalMin, c, DateTime.UtcNow) : c;
+                return n <= 20 ? LocalBars.Merge(lk, cfg.IntervalMin, c, DateTime.UtcNow, allowApprox: true) : c;   // agents are paper: an approximate bar is better than waiting hours
             },
             null, factory, band,
             async ct => { double px = await AgentPrices.GetAsync(m, cfg.Exchange, cfg.Symbol, ct); LocalBars.Record(lk, cfg.IntervalMin, px, DateTime.UtcNow); return px; },
@@ -390,6 +390,8 @@ public sealed class AgentManager
                 log = t.LogTail(8),
                 newestCandle = t.NewestSeen == default ? (long?)null : Unix(t.NewestSeen),
                 checkAgeSec = t.CheckAgeSec,
+                localBars = LocalBars.Enabled,
+                localUsed = LocalBars.UsedCount(LocalBars.Key(Api.ParseMarket(a.Req.Data.Market), a.Req.Data.Exchange, a.Req.Data.Symbol, a.Req.Data.IntervalMin)),
                 protect = t.ProtectionLevels(),
                 curve
             };

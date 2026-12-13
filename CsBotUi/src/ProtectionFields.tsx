@@ -1,4 +1,4 @@
-export const PROTECT_KEYS = ['stopPct', 'takePct', 'trailPct', 'guardPct', 'exchStops'] as const
+export const PROTECT_KEYS = ['stopPct', 'takePct', 'trailPct', 'guardPct', 'exchStops', 'reTake'] as const
 export type Protect = Partial<Record<(typeof PROTECT_KEYS)[number], number>>
 
 /** Keeps only the protection settings that are switched on (so an empty box means "off" and is not sent). */
@@ -39,6 +39,11 @@ export default function ProtectionFields({ values, onChange, lev, variant, showE
                 {field('trailPct', 'Trailing stop (from the best)', `Exits when it falls ${values.trailPct}% of capital from its best point = ${px(values.trailPct)} of price.`)}
                 {field('guardPct', 'Liquidation guard (% of the way)', `Exits when price has covered ${values.guardPct}% of the way to liquidation (about ${(100 / L).toFixed(1)}% away at ${L}x), i.e. at ${px(values.guardPct)}.`)}
             </div>
+            {(values.takePct ?? 0) > 0 && (
+                <label style={{ display: 'flex', gap: 8, alignItems: 'center', textTransform: 'none', letterSpacing: 0, margin: '10px 0 0', color: 'inherit' }}>
+                    <input type="checkbox" style={{ width: 'auto', minHeight: 0 }} checked={(values.reTake ?? 0) > 0} onChange={e => onChange({ ...values, reTake: e.target.checked ? 1 : 0 })} />
+                    Re-enter after a take profit if the signal is still on (for trend strategies)
+                </label>)}
             {noStop && (
                 <div className={note} style={{ color: 'var(--down)' }}>
                     No stop loss or liquidation guard is set. At {L}x a {(100 / L).toFixed(1)}% move against the position wipes out the capital.
@@ -49,6 +54,7 @@ export default function ProtectionFields({ values, onChange, lev, variant, showE
                     Place the stop loss and take profit as real orders on CoinSwitch (futures, live)
                 </label>)}
             <div className={note}>
+                {'After a stop or take profit the strategy waits until its own signal has gone off and come back before opening a new trade, so it does not jump straight back into the trade it was just taken out of. The re-enter option above lifts that wait after a TAKE PROFIT only (a stop is always followed by the wait). '}
                 {showExchange
                     ? 'Without the tick above, stops are only checked when a candle closes, so in a fast move the exit can be far past the level. With it, the orders rest on the exchange and act at once; if one cannot be placed the bot closes the position instead of leaving it unprotected. This part has not been validated against the live exchange: test with the smallest size and watch the orders in the CoinSwitch app. The trailing stop is always candle-based.'
                     : 'In backtests and paper trading the limits are tested against each candle\u2019s high and low and fill at the level. In live trading they act on candle closes unless you tick the exchange-orders option in the Paper / Live settings. Leave a box empty to switch that limit off.'}

@@ -41,11 +41,11 @@ public static class TraderFactory
         return new Trader(cfg,
             async (n, ct) =>
             {   // CoinSwitch's closed candles arrive late: continue them with bars built from the live price (LocalBars.cs)
-                var c = await cs.GetCandlesAsync(m, cfg.Exchange, cfg.Symbol, cfg.IntervalMin, DateTime.UtcNow.AddMinutes(-(n + 2.0) * cfg.IntervalMin), DateTime.UtcNow, null, ct);
-                return n <= 20 ? LocalBars.Merge(lk, cfg.IntervalMin, c, DateTime.UtcNow) : c;
+                var c = await cs.GetCandlesAsync(m, cfg.Exchange, cfg.Symbol, cfg.IntervalMin, DateTime.Now.AddMinutes(-(n + 2.0) * cfg.IntervalMin), DateTime.Now, null, ct);
+                return n <= 20 ? LocalBars.Merge(lk, cfg.IntervalMin, c, DateTime.Now, allowApprox: cfg.Mode == "paper") : c;   // live never uses approximate bars
             },
             cs, factory, band,
-            async ct => { double px = (await LiveFeed.GetAsync(m, cfg.Exchange, cfg.Symbol, cfg.IntervalMin, ct)).Price; LocalBars.Record(lk, cfg.IntervalMin, px, DateTime.UtcNow); return px; },
+            async ct => { double px = (await LiveFeed.GetAsync(m, cfg.Exchange, cfg.Symbol, cfg.IntervalMin, ct)).Price; LocalBars.Record(lk, cfg.IntervalMin, px, DateTime.Now); return px; },
             requestJson, restore, posOpenedAt)
         { Owned = cs };
     }

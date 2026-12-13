@@ -39,11 +39,13 @@ export default function AgentChart({ data, marks, height, onLive, protection }: 
         const s = series.current, cs = candles.current
         if (!s) return
         const iv = data.intervalMin * 60, first = cs.length ? cs[0].t : 0
-        const m: SeriesMarker<Time>[] = marksRef.current
-            .filter(x => x.t >= first)
+        const shown = marksRef.current.filter(x => x.t >= first)
+        const newest = new Map<string, number>()                                  // each agent's latest trade: only that arrow keeps the agent's name (older ones would pile up into an unreadable mess)
+        shown.forEach(x => newest.set(x.name, Math.max(newest.get(x.name) ?? 0, x.t)))
+        const m: SeriesMarker<Time>[] = shown
             .map(x => ({
                 time: (Math.floor(x.t / iv) * iv) as UTCTimestamp, position: x.side === 'buy' ? 'belowBar' as const : 'aboveBar' as const,
-                color: x.color, shape: x.side === 'buy' ? 'arrowUp' as const : 'arrowDown' as const, text: x.name.slice(0, 4),
+                color: x.color, shape: x.side === 'buy' ? 'arrowUp' as const : 'arrowDown' as const, text: newest.get(x.name) === x.t ? x.name.slice(0, 4) : '',
             }))
             .sort((a, b) => (a.time as number) - (b.time as number))
         s.setMarkers(m)
