@@ -77,6 +77,9 @@ internal static class AgentPrices
 
 internal static class AgentStats
 {
+    /// <summary>True when the fills leave the agent holding a position (net bought minus sold is not zero).</summary>
+    internal static bool InPosition(IReadOnlyList<Fill> fills) { double u = 0; foreach (var f in fills) u += f.Side == "buy" ? f.Qty : -f.Qty; return Math.Abs(u) > 1e-9; }
+
     /// <summary>Closed trades from the fill list. A trade closes when the position returns to zero (or flips). Profit includes fees; TDS is refundable and ignored.</summary>
     public static (double Realized, int Closed, int Wins) Of(IReadOnlyList<Fill> fills)
     {
@@ -390,6 +393,7 @@ public sealed class AgentManager
                 log = t.LogTail(8),
                 newestCandle = t.NewestSeen == default ? (long?)null : Unix(t.NewestSeen),
                 checkAgeSec = t.CheckAgeSec,
+                inPosition = AgentStats.InPosition(t.FillsCopy()),
                 localBars = LocalBars.Enabled,
                 localUsed = LocalBars.UsedCount(LocalBars.Key(Api.ParseMarket(a.Req.Data.Market), a.Req.Data.Exchange, a.Req.Data.Symbol, a.Req.Data.IntervalMin)),
                 protect = t.ProtectionLevels(),

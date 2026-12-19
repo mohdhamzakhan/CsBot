@@ -10,17 +10,18 @@ import { addProtectionSeries } from './protectionLayer'
 import type { ProtSeg } from './protectionLayer'
 
 export type Mark = { t: number; side: string; name: string; color: string }
-type Props = { data: MarketRef; marks: Mark[]; height: number; onLive?: (t: LiveTick | null) => void; protection?: ProtSeg[] }
+type Props = { data: MarketRef; marks: Mark[]; height: number; onLive?: (t: LiveTick | null) => void; protection?: ProtSeg[]; protectionLive?: boolean }
 
 const precisionFor = (p: number) => (p >= 100000 ? 0 : p >= 1000 ? 2 : p >= 1 ? 4 : 6)
 
 /** Candles for one agent's market, the live forming candle, and an arrow for every trade the agents made on it. */
-export default function AgentChart({ data, marks, height, onLive, protection }: Props) {
+export default function AgentChart({ data, marks, height, onLive, protection, protectionLive }: Props) {
     const el = useRef<HTMLDivElement>(null)
     const chart = useRef<IChartApi | null>(null)
     const series = useRef<ISeriesApi<'Candlestick'> | null>(null)
     const layer = useRef<ReturnType<typeof addProtectionSeries> | null>(null)   // entry / stop loss / take profit / trailing stop lines
     const protRef = useRef<ProtSeg[]>([])
+    const liveRef = useRef(true)                                   // does the agent really hold a position? Only then are the open trade's levels labelled on the price axis
     const candles = useRef<Candle[]>([])
     const forming = useRef<Forming | null>(null)
     const req = useRef(0)
@@ -32,7 +33,7 @@ export default function AgentChart({ data, marks, height, onLive, protection }: 
 
     const drawProt = () => {
         const cs = candles.current, lastT = forming.current?.t ?? (cs.length ? cs[cs.length - 1].t : 0)
-        layer.current?.set(protRef.current, lastT)
+        layer.current?.set(protRef.current, lastT, liveRef.current)
     }
 
     const applyMarks = () => {
@@ -110,7 +111,7 @@ export default function AgentChart({ data, marks, height, onLive, protection }: 
     }, [key])
 
     // protective levels
-    useEffect(() => { protRef.current = protection ?? []; drawProt() /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [protection])
+    useEffect(() => { protRef.current = protection ?? []; liveRef.current = protectionLive !== false; drawProt() /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [protection, protectionLive])
 
     // arrows for agent trades
     useEffect(() => { applyMarks() /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [marks])

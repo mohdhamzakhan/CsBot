@@ -111,11 +111,12 @@ export function addProtectionSeries(chart: IChartApi, main: ISeriesApi<'Candlest
     let lines: IPriceLine[] = []
     const clearLines = () => { lines.forEach(l => { try { main.removePriceLine(l) } catch { /* already gone */ } }); lines = [] }
     return {
-        set(segs: ProtSeg[], lastTime: number) {
+        /** labelOpen: put the open trade's stop / take profit / trailing stop on the price axis. Pass true only while a position is really held. */
+        set(segs: ProtSeg[], lastTime: number, labelOpen = true) {
             prim.segs = segs; prim.lastTime = lastTime; prim.refresh()
             clearLines()
             const open = segs.find(g => g.t1 === 0)               // the trade that is open right now: label its levels on the price axis
-            if (!open) return
+            if (!open || !labelOpen) return
             const add = (price: number, color: string, title: string) => { if (price > 0) lines.push(main.createPriceLine({ price, color, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title })) }
             add(open.stop, PROT_COLORS.stop, 'stop loss'); add(open.take, PROT_COLORS.take, 'take profit')
             const tl = open.trail.length ? open.trail[open.trail.length - 1][1] : 0
