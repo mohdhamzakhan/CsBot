@@ -124,7 +124,7 @@ public sealed partial class LiveExecutor
         var (stop, take, _) = Protection.Levels(Spec, dir, _avg, effLev);
         string side = dir > 0 ? "SELL" : "BUY";
         if (stop is double s) _slId = await PlaceTriggerAsync("STOP_MARKET", side, Math.Round(s, _cfg.PricePrecision), SlTag, ct);
-        if (!Halted && take is double t) _tpId = await PlaceTriggerAsync("TAKE_PROFIT_MARKET", side, Math.Round(t, _cfg.PricePrecision), TpTag, ct);
+        if (!Halted && Spec.PartialPct <= 0 && take is double t) _tpId = await PlaceTriggerAsync("TAKE_PROFIT_MARKET", side, Math.Round(t, _cfg.PricePrecision), TpTag, ct);
     }
 
     /// <summary>Compares the bot's position with the exchange's. If the exchange closed it, books the fill and carries on flat.</summary>

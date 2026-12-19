@@ -1,4 +1,4 @@
-export const PROTECT_KEYS = ['stopPct', 'takePct', 'trailPct', 'guardPct', 'exchStops', 'reTake'] as const
+export const PROTECT_KEYS = ['stopPct', 'takePct', 'trailPct', 'guardPct', 'exchStops', 'reTake', 'partialPct'] as const
 export type Protect = Partial<Record<(typeof PROTECT_KEYS)[number], number>>
 
 /** Keeps only the protection settings that are switched on (so an empty box means "off" and is not sent). */
@@ -19,7 +19,7 @@ type Props = {
 export default function ProtectionFields({ values, onChange, lev, variant, showExchange }: Props) {
     const two = variant === 'astra' ? 'a-two' : 'row', note = variant === 'astra' ? 'a-note' : 'note'
     const L = lev && lev > 0 ? lev : 1
-    const set = (k: keyof Protect, v: string) => onChange({ ...values, [k]: v === '' ? 0 : Math.max(0, +v) })
+    const set = (k: keyof Protect, v: string) => onChange({ ...values, [k]: v === '' ? 0 : Math.min(k === 'partialPct' ? 95 : Infinity, Math.max(0, +v)) })
     const shown = (k: keyof Protect) => (values[k] ? values[k] : '') as number | ''
     const px = (pct?: number) => (pct && pct > 0 ? `${(pct / L).toFixed(2)}%` : '')
     const field = (k: keyof Protect, label: string, hint: string) => (
@@ -44,6 +44,18 @@ export default function ProtectionFields({ values, onChange, lev, variant, showE
                     <input type="checkbox" style={{ width: 'auto', minHeight: 0 }} checked={(values.reTake ?? 0) > 0} onChange={e => onChange({ ...values, reTake: e.target.checked ? 1 : 0 })} />
                     Re-enter after a take profit if the signal is still on (for trend strategies)
                 </label>)}
+            {(values.takePct ?? 0) > 0 && (
+                <div style={{ marginTop: 10 }}>
+                    <label>Take only part at the take profit (% of the position, empty = all)</label>
+                    <input type="number" inputMode="decimal" min={0} max={95} step="any" placeholder="all" value={shown('partialPct')} onChange={e => set('partialPct', e.target.value)} />
+                    {(values.partialPct ?? 0) > 0 && (
+                        <div className={note} style={{ margin: '2px 0 0' }}>
+                            Sells {values.partialPct}% of the position when the take profit is reached (at that candle&rsquo;s close) and keeps the other {100 - (values.partialPct ?? 0)}% running with the trailing stop, the stop loss and the strategy&rsquo;s own exit.
+                            {!((values.trailPct ?? 0) > 0) && <span style={{ color: 'var(--down)' }}> No trailing stop is set, so the rest only leaves by the strategy&rsquo;s own exit or the stop loss.</span>}
+                            {showExchange && (values.exchStops ?? 0) > 0 && ' With real exchange orders the take profit is not placed as an exchange order in this mode: the bot sells the part itself at the candle close.'}
+                            {' Needs a position of about 0.3x capital or more: smaller changes are skipped by the rebalance band.'}
+                        </div>)}
+                </div>)}
             {noStop && (
                 <div className={note} style={{ color: 'var(--down)' }}>
                     No stop loss or liquidation guard is set. At {L}x a {(100 / L).toFixed(1)}% move against the position wipes out the capital.

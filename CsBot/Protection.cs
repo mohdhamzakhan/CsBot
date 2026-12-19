@@ -19,9 +19,9 @@ namespace CsBot;
 // when a candle has closed; for protection that rests on the exchange, see LiveProtection.cs.
 // ============================================================================================
 
-public sealed record ProtectionSpec(double StopPct, double TakePct, double TrailPct, double GuardPct, bool ExchangeOrders, bool ReenterAfterTake = false)
+public sealed record ProtectionSpec(double StopPct, double TakePct, double TrailPct, double GuardPct, bool ExchangeOrders, bool ReenterAfterTake = false, double PartialPct = 0)
 {
-    public static readonly string[] Keys = { "stopPct", "takePct", "trailPct", "guardPct", "exchStops", "reTake", "autoRisk", "autoAtr", "autoMaxNotional", "autoRR", "autoMin" };   // includes the automatic-sizing settings so they travel and are stripped together
+    public static readonly string[] Keys = { "stopPct", "takePct", "trailPct", "guardPct", "exchStops", "reTake", "partialPct", "autoRisk", "autoAtr", "autoMaxNotional", "autoRR", "autoMin" };   // includes the automatic-sizing settings so they travel and are stripped together
     public bool Any => StopPct > 0 || TakePct > 0 || TrailPct > 0 || GuardPct > 0;
 
     public static ProtectionSpec FromParams(Dictionary<string, JsonElement>? p)
@@ -30,13 +30,15 @@ public sealed record ProtectionSpec(double StopPct, double TakePct, double Trail
         double stop = StrategyRegistry.Num(p, "stopPct", 0), take = StrategyRegistry.Num(p, "takePct", 0);
         if (auto > 0 && stop == 0) stop = auto;                       // automatic sizing: the stop risks what you chose (the volatility stop can only be tighter)
         if (auto > 0 && take == 0 && rr > 0) take = auto * rr;        // take profit as a multiple of the risk
-        return new(stop, take, StrategyRegistry.Num(p, "trailPct", 0), StrategyRegistry.Num(p, "guardPct", 0), StrategyRegistry.Num(p, "exchStops", 0) > 0, StrategyRegistry.Num(p, "reTake", 0) > 0);
+        return new(stop, take, StrategyRegistry.Num(p, "trailPct", 0), StrategyRegistry.Num(p, "guardPct", 0), StrategyRegistry.Num(p, "exchStops", 0) > 0, StrategyRegistry.Num(p, "reTake", 0) > 0, StrategyRegistry.Num(p, "partialPct", 0));
     }
 
     public void Validate()
     {
         foreach (var (name, v, max) in new[] { ("Stop loss", StopPct, 100.0), ("Take profit", TakePct, 10000.0), ("Trailing stop", TrailPct, 100.0), ("Liquidation guard", GuardPct, 95.0) })
             if (double.IsNaN(v) || v < 0 || v > max) throw new ArgumentException($"{name} must be between 0 and {max:0}% of capital (0 = off).");
+        if (double.IsNaN(PartialPct) || PartialPct < 0 || PartialPct > 95) throw new ArgumentException("Partial take profit must close between 1 and 95% of the position (0 = close all at the take profit).");
+        if (PartialPct > 0 && !(TakePct > 0)) throw new ArgumentException("A partial take profit needs a take profit level.");
     }
 
     /// <summary>Settings without the protection keys, plus the protection read from them. Used where leverage is applied AFTER the strategy is built.</summary>
@@ -85,6 +87,8 @@ public sealed class ProtectionSegment
     public double Take { get; set; }             // take-profit level, 0 = none
     public string Exit { get; set; } = "";       // "stop", "take", "trail" (the trailing stop), "signal" (the strategy closed or flipped it), "" while open
     public double ExitPrice { get; set; }
+    public long PartT { get; set; }              // candle where part of the position was sold at the take profit (0 = none)
+    public double PartPx { get; set; }           // the price that part was sold at (the candle's close: the bot acts on candle closes)
     public List<double[]> Trail { get; set; } = new();   // [time, trailing-stop level], one per candle while open (empty when no trailing stop)
 }
 
@@ -94,7 +98,7 @@ public sealed class ProtectedStrategy : IStrategy
     private readonly IStrategy _s;
     private readonly ProtectionSpec _p;
     private int _dir, _blocked;
-    private double _stop, _take, _trail, _extreme;
+    private double _stop, _take, _trail, _extreme, _scale = 1;      // _scale < 1 after a partial take profit: the share of the position that is still held
     private readonly List<ProtectionSegment> _segs = new();
     private ProtectionSegment? _open;
 
@@ -128,6 +132,7 @@ public sealed class ProtectedStrategy : IStrategy
     {
         lock (_segs) { if (_open == null) return; _open.T1 = t; _open.Exit = kind; _open.ExitPrice = px; _open = null; }
     }
+    private void MarkPartial(long t, double px) { lock (_segs) { if (_open != null) { _open.PartT = t; _open.PartPx = px; } } }
     private void TrackTrail(long t) { lock (_segs) { if (_open != null && _trail > 0) _open.Trail.Add(new[] { (double)t, TrailLevel() }); } }
 
     /// <summary>Copies of the most recent trades' levels (safe to call from another thread while the strategy runs).</summary>
@@ -144,6 +149,8 @@ public sealed class ProtectedStrategy : IStrategy
                 Take = g.Take,
                 Exit = g.Exit,
                 ExitPrice = g.ExitPrice,
+                PartT = g.PartT,
+                PartPx = g.PartPx,
                 Trail = g.Trail.Select(x => new[] { x[0], x[1] }).ToList()
             }).ToArray();
     }
@@ -169,8 +176,13 @@ public sealed class ProtectedStrategy : IStrategy
                 double tl = TrailLevel();
                 kind = tl > 0 && (_stop == 0 || (lg ? tl > _stop : tl < _stop)) ? "trail" : "stop";
             }
+            else if (takeHit && _p.PartialPct > 0)
+            {   // sell only part at the target; the rest keeps running with the trailing stop, the stop loss and the strategy's own exit
+                _scale = 1 - _p.PartialPct / 100; _take = 0;
+                MarkPartial(t, c.Close);
+            }
             else if (takeHit) { exit = lg ? Math.Max(c.Open, _take) : Math.Min(c.Open, _take); kind = "take"; }
-            if (exit != null) { CloseSegment(t, kind, exit.Value); _blocked = kind == "take" && _p.ReenterAfterTake ? 0 : _dir; _dir = 0; _stop = _take = _trail = 0; w = 0; }
+            if (exit != null) { CloseSegment(t, kind, exit.Value); _blocked = kind == "take" && _p.ReenterAfterTake ? 0 : _dir; _dir = 0; _stop = _take = _trail = 0; _scale = 1; w = 0; }
             else if (_trail > 0) { _extreme = lg ? Math.Max(_extreme, c.High) : Math.Min(_extreme, c.Low); TrackTrail(t); }
         }
 
@@ -178,15 +190,15 @@ public sealed class ProtectedStrategy : IStrategy
         if (exit == null && _blocked != 0) { if (Math.Sign(w) == _blocked) w = 0; else _blocked = 0; }
 
         // 3) the wrapped strategy closed the position itself (its own stop or target)
-        if (exit == null && d.ExitPrice != null) { CloseSegment(t, "signal", d.ExitPrice.Value); _dir = 0; _stop = _take = _trail = 0; }
+        if (exit == null && d.ExitPrice != null) { CloseSegment(t, "signal", d.ExitPrice.Value); _dir = 0; _stop = _take = _trail = 0; _scale = 1; }
 
         // 4) a new entry, or a flip: work out its levels from the entry price and its size
         int sgn = Math.Abs(w) < 1e-9 ? 0 : Math.Sign(w);
-        if (sgn == 0) { if (_dir != 0) CloseSegment(t, "signal", c.Close); _dir = 0; _stop = _take = _trail = 0; }
+        if (sgn == 0) { if (_dir != 0) CloseSegment(t, "signal", c.Close); _dir = 0; _stop = _take = _trail = 0; _scale = 1; }
         else if (sgn != _dir)
         {
             if (_dir != 0) CloseSegment(t, "signal", c.Close);
-            _dir = sgn; _extreme = c.Close;
+            _dir = sgn; _extreme = c.Close; _scale = 1;
             var (stop, take, trail) = Protection.Levels(_p, sgn, c.Close, Math.Abs(w));
             if (_s is IProvidesStops ps)                                                   // automatic sizing: use the volatility stop it sized the trade for
             {
@@ -196,6 +208,6 @@ public sealed class ProtectedStrategy : IStrategy
             _stop = stop ?? 0; _take = take ?? 0; _trail = trail;
             OpenSegment(t, sgn, c.Close);
         }
-        return new Decision(w, exit ?? d.ExitPrice);
+        return new Decision(w * _scale, exit ?? d.ExitPrice);                          // after a partial take profit only the remaining share is wanted
     }
 }
