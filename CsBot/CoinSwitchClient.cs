@@ -274,6 +274,7 @@ public sealed class CoinSwitchClient : IDisposable
     }
 
     // ---------------- protective orders (stop loss / take profit) ----------------
+    // ---------------- protective orders (stop loss / take profit) ----------------
     public async Task<JsonElement> FuturesPlaceTriggerAsync(string symbol, string side, string type, double triggerPrice, string clientId, CancellationToken ct = default)
     {
         var b = new Dictionary<string, object>

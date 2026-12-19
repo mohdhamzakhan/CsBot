@@ -1,5 +1,6 @@
 import type { ProtSeg } from './protectionLayer'
 export type Market = 'spot' | 'futures'
+import type { FillRow } from './FillsTable'
 export type StrategyParam = { key: string; label: string; value: number; default: number }
 export type StrategyDesc = { id: string; name: string; description: string; parameters: StrategyParam[]; code: string | null }
 export type TraderInfo = {
@@ -88,6 +89,7 @@ export type TraderStatus = {
     fills?: { t: number; side: string; price: number; qty: number; fee: number }[]; log?: string[]
     newestCandle?: number | null
     protection?: ProtSeg[]
+    fillRows?: FillRow[]
 }
 
 export async function call<T>(path: string, body?: unknown, method?: string): Promise<T> {

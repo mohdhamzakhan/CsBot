@@ -28,8 +28,8 @@ public static class GateStore
     private static readonly Dictionary<string, (bool Pass, DateTime At)> _m = new();
     public static string Key(string market, string symbol, int interval, string id, Dictionary<string, JsonElement>? p, JsonElement? rules, string? code = null) =>
         $"{market}|{symbol}|{interval}|{id}|" + string.Join(",", (p ?? new()).OrderBy(x => x.Key).Select(x => $"{x.Key}={x.Value.GetRawText()}")) + "|" + (rules?.GetRawText() ?? "") + "|" + (code ?? "");
-    public static void Record(string key, bool pass) { lock (_m) _m[key] = (pass, DateTime.UtcNow); }
-    public static bool PassedRecently(string key) { lock (_m) return _m.TryGetValue(key, out var v) && v.Pass && DateTime.UtcNow - v.At < TimeSpan.FromHours(24); }
+    public static void Record(string key, bool pass) { lock (_m) _m[key] = (pass, DateTime.Now); }
+    public static bool PassedRecently(string key) { lock (_m) return _m.TryGetValue(key, out var v) && v.Pass && DateTime.Now - v.At < TimeSpan.FromHours(24); }
 }
 
 public interface IExecutor
@@ -256,7 +256,7 @@ public sealed class PaperExecutor : IExecutor
 
 public sealed class Trader
 {
-    private readonly TraderConfig _cfg; private IStrategy _strat; private readonly Func<IStrategy> _stratFactory; private readonly double _band; private readonly DateTime _startedAt = DateTime.UtcNow;
+    private readonly TraderConfig _cfg; private IStrategy _strat; private readonly Func<IStrategy> _stratFactory; private readonly double _band; private readonly DateTime _startedAt = DateTime.Now;
     private readonly Func<int, CancellationToken, Task<List<Candle>>> _fetch; private readonly IExecutor _ex;
     private readonly CancellationTokenSource _cts = new(); private Task? _task; private readonly List<string> _log = new();
     private double _lastPrice, _mark, _target, _dayStart; private DateTime _dayStartDate, _lastBar, _markAt; private string _state = "starting", _markErr = "";
@@ -282,7 +282,7 @@ public sealed class Trader
     public string LastLog() { lock (_log) return _log.Count > 0 ? _log[^1] : ""; }
     public string[] LogTail(int n) { lock (_log) return _log.TakeLast(n).ToArray(); }
     public DateTime NewestSeen { get; private set; }
-    public double? CheckAgeSec => _lastCheck == default ? null : (DateTime.UtcNow - _lastCheck).TotalSeconds;
+    public double? CheckAgeSec => _lastCheck == default ? null : (DateTime.Now - _lastCheck).TotalSeconds;
     public Fill[] FillsCopy() { for (int i = 0; i < 3; i++) { try { return _ex.Fills.ToArray(); } catch { } } return Array.Empty<Fill>(); }
     public TraderConfig Config => _cfg;
     /// <summary>Resources (API client) kept alive until the trader is replaced, so the kill switch can still flatten.</summary>
@@ -307,6 +307,7 @@ public sealed class Trader
 
     private readonly string _reqJson; private long? _posOpenedAt; private string _lastSaved = "";
     private readonly object _persistLock = new(); private readonly SemaphoreSlim _execLock = new(1, 1);
+    public FillRow[] FillRows(int last = 80) => FillPnl.Compute(FillsCopy()).TakeLast(last).ToArray();   // fee and profit per order
     public ProtectionSegment[] ProtectionLevels() => Protection.Snapshot(_strat, 40);   // the last 40 protected trades, safe to read while the trader runs
     public Trader(TraderConfig cfg, Func<int, CancellationToken, Task<List<Candle>>> fetch, CoinSwitchClient? cs, Func<IStrategy> factory, double band,
         Func<CancellationToken, Task<double>>? priceFeed = null, string requestJson = "", ExecutorState? restore = null, long? posOpenedAt = null)
@@ -320,7 +321,7 @@ public sealed class Trader
 
     public void Log(string m)
     {
-        lock (_log) { _log.Add($"{DateTime.UtcNow:HH:mm:ss} {m}"); if (_log.Count > 300) _log.RemoveAt(0); }
+        lock (_log) { _log.Add($"{DateTime.Now:HH:mm:ss} {m}"); if (_log.Count > 300) _log.RemoveAt(0); }
         Console.WriteLine($"[trader {Id}] {m}");
     }
     public void Start() => _task = Task.Run(() => SuperviseAsync(_cts.Token));
@@ -354,7 +355,7 @@ public sealed class Trader
         if (_task != null) { try { await _task; } catch { } }
         _state = "killed";
         await _execLock.WaitAsync();
-        try { var f = await _ex.RebalanceAsync(0, Mark, DateTime.UtcNow, CancellationToken.None); Log(f != null ? "Position closed." : "No position to close."); }
+        try { var f = await _ex.RebalanceAsync(0, Mark, DateTime.Now, CancellationToken.None); Log(f != null ? "Position closed." : "No position to close."); }
         catch (Exception e) { Log("Closing failed - CLOSE MANUALLY in the CoinSwitch app: " + e.Message); }
         finally { _execLock.Release(); }
         Persist(false);
@@ -367,7 +368,7 @@ public sealed class Trader
         try
         {
             _target = 0;
-            var f = await _ex.RebalanceAsync(0, Mark, DateTime.UtcNow, CancellationToken.None);
+            var f = await _ex.RebalanceAsync(0, Mark, DateTime.Now, CancellationToken.None);
             Log(f != null ? $"Manual close: {f.Side} {f.Qty:0.#####} @ {f.Price:0.##}" : "No position to close.");
         }
         finally { _execLock.Release(); }
@@ -377,7 +378,7 @@ public sealed class Trader
     /// <summary>Live only: you closed the position yourself on the exchange; stop tracking it (sends no orders).</summary>
     public void ForgetPosition() { if (_ex.ForgetPosition()) { _target = 0; Persist(IsRunning); } }
 
-    private static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    private static long Now => DateTimeOffset.Now.ToUnixTimeSeconds();
 
     /// <summary>Writes data/state/trader-session.json and (only while a position is open) data/state/open-position.json.</summary>
     private void Persist(bool wasRunning)
@@ -395,13 +396,13 @@ public sealed class Trader
                 var s = new SessionFile(1, _cfg.Mode, _reqJson, _ex.Export(), wasRunning, default, _posOpenedAt, lastBar);
                 string key = JsonSerializer.Serialize(s);
                 if (key == _lastSaved) return;
-                SessionStore.SaveSession(s with { SavedAt = DateTime.UtcNow });
+                SessionStore.SaveSession(s with { SavedAt = DateTime.Now });
                 _lastSaved = key;
                 if (open)
                 {
                     var acct = JsonSerializer.SerializeToElement(_ex.Snapshot(Mark));
                     SessionStore.SavePosition(new PositionFile(_cfg.Mode, _cfg.Market.ToString().ToLower(), _cfg.Symbol, _cfg.StrategyId, _cfg.IntervalMin,
-                        _ex.Units > 0 ? "long" : "short", _ex.Units, acct.GetProperty("entryPrice").GetDouble(), Math.Abs(_ex.Units) * Mark, _posOpenedAt ?? Now, DateTime.UtcNow));
+                        _ex.Units > 0 ? "long" : "short", _ex.Units, acct.GetProperty("entryPrice").GetDouble(), Math.Abs(_ex.Units) * Mark, _posOpenedAt ?? Now, DateTime.Now));
                 }
                 else SessionStore.DeletePosition();
             }
@@ -422,7 +423,7 @@ public sealed class Trader
             List<Candle> hist;
             for (int attempt = 1; ; attempt++)
             {
-                try { hist = (await _fetch(need, ct)).Where(c => c.Time + step <= DateTime.UtcNow).OrderBy(c => c.Time).ToList(); _lastError = ""; _lastCheck = DateTime.UtcNow; break; }
+                try { hist = (await _fetch(need, ct)).Where(c => c.Time + step <= DateTime.Now).OrderBy(c => c.Time).ToList(); _lastError = ""; _lastCheck = DateTime.Now; break; }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception e) { _lastError = e.Message; Log($"Could not load history yet (attempt {attempt}): {e.Message}. Retrying..."); await Task.Delay(Backoff(attempt), ct); }
             }
@@ -436,7 +437,7 @@ public sealed class Trader
                 _lastPrice = c.Close; 
             }   // warm-up only: no orders  // warm-up only: no orders
             _target = d.TargetWeight; _mark = _lastPrice;
-            _dayStart = _ex.Equity(_lastPrice); _dayStartDate = DateTime.UtcNow.Date;
+            _dayStart = _ex.Equity(_lastPrice); _dayStartDate = DateTime.Now.Date;
             Log($"Warm-up done on {hist.Count} bars. Strategy target weight now {_target:F2}. Syncing position...");
             _state = "running";
             await ExecuteAsync(ct);
@@ -448,21 +449,21 @@ public sealed class Trader
                 await Task.Delay(TimeSpan.FromSeconds(TickSeconds), ct);
 
                 // every few seconds: refresh the live price so equity / P&L / position follow the market
-                try { var px = await _price(ct); if (px > 0) { _mark = px; _markAt = DateTime.UtcNow; _markErr = ""; } }
+                try { var px = await _price(ct); if (px > 0) { _mark = px; _markAt = DateTime.Now; _markErr = ""; } }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception e) { _markErr = e.Message; }
 
                 // the strategy only acts on CLOSED candles, so look for new ones every 30 seconds
-                if (DateTime.UtcNow - lastBarCheck < TimeSpan.FromSeconds(30)) { await RiskChecksAsync(); if (_ex.Halted) return; continue; }
-                lastBarCheck = DateTime.UtcNow;
+                if (DateTime.Now - lastBarCheck < TimeSpan.FromSeconds(30)) { await RiskChecksAsync(); if (_ex.Halted) return; continue; }
+                lastBarCheck = DateTime.Now;
                 List<Candle> recent;
                 try
                 {   // a failed candle request is NOT fatal: note it, wait a little, and try again
                     var got = await _fetch(8, ct);
                     if (got.Count > 0) NewestSeen = got.Max(c => c.Time);
-                    recent = got.Where(c => c.Time + step <= DateTime.UtcNow && c.Time > _lastBar).OrderBy(c => c.Time).ToList();
+                    recent = got.Where(c => c.Time + step <= DateTime.Now && c.Time > _lastBar).OrderBy(c => c.Time).ToList();
                     if (fetchErrors > 0) Log("Candle check works again.");
-                    fetchErrors = 0; _lastError = ""; _lastCheck = DateTime.UtcNow;
+                    fetchErrors = 0; _lastError = ""; _lastCheck = DateTime.Now;
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception e)
@@ -481,7 +482,7 @@ public sealed class Trader
                         await _execLock.WaitAsync(ct);
                         try
                         {
-                            var xf = await _ex.RebalanceAsync(0, _cfg.Mode == "paper" ? xp : c.Close, DateTime.UtcNow, ct);
+                            var xf = await _ex.RebalanceAsync(0, _cfg.Mode == "paper" ? xp : c.Close, DateTime.Now, ct);
                             if (xf != null) Log($"{_cfg.Mode.ToUpper()} stop/target exit: {xf.Side} {xf.Qty:0.#####} @ {xf.Price:0.##}");
                         }
                         finally { _execLock.Release(); }
@@ -491,7 +492,7 @@ public sealed class Trader
     (LocalBars.WasLocal(LocalBars.Key(_cfg.Market, _cfg.Exchange, _cfg.Symbol, _cfg.IntervalMin), c.Time) ? "  [built from the live price: CoinSwitch's candle was late]" : ""));
                     //await ExecuteAsync(ct);
                     if (c.Time != recent[^1].Time) continue;                         // catching up: the strategy sees every bar, but we only trade on the newest
-                    double ageMin = (DateTime.UtcNow - (c.Time + step)).TotalMinutes;
+                    double ageMin = (DateTime.Now - (c.Time + step)).TotalMinutes;
                     bool late = ageMin > 2 * _cfg.IntervalMin;
                     if (late && _cfg.Mode == "live")
                     { Log($"Live order skipped: this candle closed {ageMin:0} minutes ago (CoinSwitch's candle data is late). Waiting for fresh candles."); continue; }
@@ -512,13 +513,13 @@ public sealed class Trader
     {
         if (_ex is LiveExecutor live)
         {
-            if (DateTime.UtcNow - _lastReconcile > TimeSpan.FromSeconds(15))
+            if (DateTime.Now - _lastReconcile > TimeSpan.FromSeconds(15))
             {
-                _lastReconcile = DateTime.UtcNow;
+                _lastReconcile = DateTime.Now;
                 await _execLock.WaitAsync();
                 try { await live.ReconcileAsync(_cts.Token); } catch (Exception e) { Log("Position check error: " + e.Message); } finally { _execLock.Release(); }
             }
-            if (DateTime.UtcNow.Date != _dayStartDate) { _dayStartDate = DateTime.UtcNow.Date; _dayStart = _ex.Equity(Mark); }
+            if (DateTime.Now.Date != _dayStartDate) { _dayStartDate = DateTime.Now.Date; _dayStart = _ex.Equity(Mark); }
             if (_cfg.Risk.DailyLossPct > 0 && _ex.Equity(Mark) < _dayStart * (1 - _cfg.Risk.DailyLossPct / 100))
                 live.Halt($"Daily loss limit {_cfg.Risk.DailyLossPct}% hit");
         }
@@ -527,7 +528,7 @@ public sealed class Trader
 
     private async Task KillFlatten()
     {
-        try { var f = await _ex.RebalanceAsync(0, _lastPrice, DateTime.UtcNow, CancellationToken.None); if (f != null) Log("Position flattened after halt."); }
+        try { var f = await _ex.RebalanceAsync(0, _lastPrice, DateTime.Now, CancellationToken.None); if (f != null) Log("Position flattened after halt."); }
         catch (Exception e) { Log("Flatten failed - CLOSE MANUALLY in the CoinSwitch app: " + e.Message); }
         Persist(false);
     }
@@ -537,7 +538,7 @@ public sealed class Trader
         await _execLock.WaitAsync(ct);
         try
         {
-            var f = await _ex.RebalanceAsync(_target, price ?? _lastPrice, DateTime.UtcNow, ct);
+            var f = await _ex.RebalanceAsync(_target, price ?? _lastPrice, DateTime.Now, ct);
             if (f != null) Log($"{_cfg.Mode.ToUpper()} fill: {f.Side} {f.Qty:0.#####} @ {f.Price:0.##} (fee {f.Fee:0.##})");
             if (_ex is LiveExecutor l && l.Halted) _state = "halted";
         }
@@ -560,11 +561,12 @@ public sealed class Trader
             running = IsRunning,
             lastPrice = Mark,
             lastClose = _lastPrice,
-            priceAgeSec = _markAt == default ? (double?)null : (DateTime.UtcNow - _markAt).TotalSeconds,
+            priceAgeSec = _markAt == default ? (double?)null : (DateTime.Now - _markAt).TotalSeconds,
             priceError = _markErr,
-            lastCheckAgeSec = _lastCheck == default ? (double?)null : (DateTime.UtcNow - _lastCheck).TotalSeconds,
+            lastCheckAgeSec = _lastCheck == default ? (double?)null : (DateTime.Now - _lastCheck).TotalSeconds,
             newestCandle = NewestSeen == default ? (long?)null : new DateTimeOffset(DateTime.SpecifyKind(NewestSeen, DateTimeKind.Utc)).ToUnixTimeSeconds(),
             lastError = _lastError,
+            fillRows = FillRows(),
             lastBar = _lastBar == default ? null : (long?)new DateTimeOffset(_lastBar, TimeSpan.Zero).ToUnixTimeSeconds(),
             nextDecision = _lastBar == default ? null : (long?)(new DateTimeOffset(_lastBar, TimeSpan.Zero).ToUnixTimeSeconds() + 2L * _cfg.IntervalMin * 60),
             targetWeight = _target,

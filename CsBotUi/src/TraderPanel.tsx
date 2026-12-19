@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from './api'
+import FillsTable from './FillsTable'
 import type { Costs, MarketRef, SessionInfo, StrategyIn, TraderInfo, TraderStatus } from './api'
 
 type Props = {
@@ -66,7 +67,7 @@ function StrategyCard({ info, quote }: { info: TraderInfo; quote: string }) {
 
 const f2 = (x: unknown, d = 2) => Number(x).toLocaleString(undefined, { maximumFractionDigits: d })
 
-export default function TraderPanel({ data, strategy, costs, liveEnabled, hasKeys, quote,price, st, session, onRefresh }: Props) {
+export default function TraderPanel({ data, strategy, costs, liveEnabled, hasKeys, quote, price, st, session, onRefresh }: Props) {
     const [mode, setMode] = useState<'paper' | 'live'>('paper')
     const [capital, setCapital] = useState(data.market === 'spot' ? 10000 : 100)
     const [maxOrder, setMaxOrder] = useState(0)
@@ -219,9 +220,11 @@ export default function TraderPanel({ data, strategy, costs, liveEnabled, hasKey
                         {acct && acct.tdsWithheld !== undefined && <div>TDS withheld: <b>{Number(acct.tdsWithheld).toFixed(2)}</b></div>}
                     </div>
                     <label>Fills</label>
-                    <div className="tablewrap"><table><thead><tr><th>Time</th><th>Side</th><th>Price</th><th>Qty</th></tr></thead>
-                        <tbody>{(st.fills ?? []).slice().reverse().map((f, i) => (
-                            <tr key={i}><td>{new Date(f.t * 1000).toLocaleString()}</td><td className={f.side === 'buy' ? 'pos' : 'neg'}>{f.side}</td><td>{f.price.toFixed(2)}</td><td>{f.qty.toFixed(6)}</td></tr>))}</tbody></table></div>
+                    {st.fillRows?.length ? <FillsTable rows={st.fillRows} quote={quote} /> : (
+                        <div className="tablewrap"><table><thead><tr><th>Time</th><th>Side</th><th>Price</th><th>Qty</th></tr></thead>
+                            <tbody>{(st.fills ?? []).slice().reverse().map((f, i) => (
+                                <tr key={i}><td>{new Date(f.t * 1000).toLocaleString()}</td><td className={f.side === 'buy' ? 'pos' : 'neg'}>{f.side}</td><td>{f.price.toFixed(2)}</td><td>{f.qty.toFixed(6)}</td></tr>))}</tbody></table></div>
+                    )}
                     <label>Log</label>
                     {/* <div className="log">{(st.log ?? []).join('\n')}</div> */}
                     <div className="log">{(st.log ?? []).map((l, i) => (

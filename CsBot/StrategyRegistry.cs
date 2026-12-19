@@ -153,12 +153,14 @@ end
     Market market, double barsPerYear, double maxLeverage, string? code = null)
     {
         var (f, band) = CreateCore(id, p, rules, market, barsPerYear, maxLeverage, code);
+        var auto = AutoSizeSpec.FromParams(p, maxLeverage);                  // automatic risk-based sizing (AUTOSIZE-INSTALL.md), if autoRisk is set
+        if (auto.On) f = AutoSize.Apply(f, auto);
         return (Protection.Apply(f, ProtectionSpec.FromParams(p)), band);   // stopPct / takePct / trailPct / guardPct, if set
     }
 
     /// <summary>Returns (factory, rebalanceBand). Throws ArgumentException for bad input.</summary>
     private static (Func<IStrategy> Factory, double Band) CreateCore(string id, Dictionary<string, JsonElement>? p, JsonElement? rules,
-    Market market, double barsPerYear, double maxLeverage, string? code = null)
+            Market market, double barsPerYear, double maxLeverage, string? code = null)
     {
         bool fut = market == Market.Futures;
         double maxW = fut ? maxLeverage : 1;
