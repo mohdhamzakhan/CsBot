@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from './api'
 import FillsTable from './FillsTable'
 import type { Costs, MarketRef, SessionInfo, StrategyIn, TraderInfo, TraderStatus } from './api'
+import SankeyPanel from './SankeyPanel'
 
 type Props = {
     data: MarketRef; strategy: StrategyIn; costs: Costs; liveEnabled: boolean; hasKeys: boolean; quote: string; price?: number | null
@@ -229,6 +230,8 @@ export default function TraderPanel({ data, strategy, costs, liveEnabled, hasKey
                     {/* <div className="log">{(st.log ?? []).join('\n')}</div> */}
                     <div className="log">{(st.log ?? []).map((l, i) => (
                         <div key={i} style={/FAILED|NOT FILLED|BLOCKED|SKIPPED|HALTED|STOPPED|ERROR/.test(l) ? { color: '#ff8a87' } : undefined}>{formatLogLine(l)}</div>))}</div>
+
+                    <SankeyPanel rows={st.fillRows} segments={st.protection} quote="USDT" />
                 </div>
             </>)}
         </div>
