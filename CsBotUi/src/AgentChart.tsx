@@ -21,7 +21,7 @@ export default function AgentChart({ data, marks, height, onLive, protection, pr
     const series = useRef<ISeriesApi<'Candlestick'> | null>(null)
     const layer = useRef<ReturnType<typeof addProtectionSeries> | null>(null)   // entry / stop loss / take profit / trailing stop lines
     const protRef = useRef<ProtSeg[]>([])
-    const liveRef = useRef(true)                                   // does the agent really hold a position? Only then are the open trade's levels labelled on the price axis
+    const liveRef = useRef(false)                                  // does the agent really hold a position? Only then are the open trade's levels labelled on the price axis
     const candles = useRef<Candle[]>([])
     const forming = useRef<Forming | null>(null)
     const req = useRef(0)
@@ -111,7 +111,7 @@ export default function AgentChart({ data, marks, height, onLive, protection, pr
     }, [key])
 
     // protective levels
-    useEffect(() => { protRef.current = protection ?? []; liveRef.current = protectionLive !== false; drawProt() /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [protection, protectionLive])
+    useEffect(() => { protRef.current = protection ?? []; liveRef.current = protectionLive === true; drawProt() /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [protection, protectionLive])
 
     // arrows for agent trades
     useEffect(() => { applyMarks() /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [marks])

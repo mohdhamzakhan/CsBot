@@ -111,8 +111,9 @@ export function addProtectionSeries(chart: IChartApi, main: ISeriesApi<'Candlest
     let lines: IPriceLine[] = []
     const clearLines = () => { lines.forEach(l => { try { main.removePriceLine(l) } catch { /* already gone */ } }); lines = [] }
     return {
-        /** labelOpen: put the open trade's stop / take profit / trailing stop on the price axis. Pass true only while a position is really held. */
-        set(segs: ProtSeg[], lastTime: number, labelOpen = true) {
+        /** labelOpen: put the open trade's stop / take profit / trailing stop on the price axis. OFF by default: these are the strategy's own levels (a backtest, or history it replayed), not orders.
+         *  Pass true only while the account really holds a position. */
+        set(segs: ProtSeg[], lastTime: number, labelOpen = false) {
             prim.segs = segs; prim.lastTime = lastTime; prim.refresh()
             clearLines()
             const open = segs.find(g => g.t1 === 0)               // the trade that is open right now: label its levels on the price axis
