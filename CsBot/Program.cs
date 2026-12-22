@@ -19,6 +19,7 @@ builder.Services.AddSingleton<TraderManager>();
 builder.Services.AddSingleton<AgentManager>();
 builder.Services.AddSingleton<ScannerManager>();
 builder.Services.Configure<ForwardedHeadersOptions>(o => o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto);   // trusts a reverse proxy on this same machine only
+builder.Services.AddSingleton(sp => new MarketFlowService(new CoinSwitchFlowSource(CoinSwitchClient.Shared)));
 var app = builder.Build();
 app.UseForwardedHeaders();
 _ = Task.Run(() => SessionResume.AutoResumeAsync(app.Services.GetRequiredService<TraderManager>()));   // bring back a paper trader that was running
@@ -49,6 +50,7 @@ app.MapApi();
 app.MapResearch();
 app.MapAgents();
 app.Services.GetRequiredService<AgentManager>().Start();   // restores saved agents, records equity curves
+app.MapFlow();
 app.MapScanner();
 app.Services.GetRequiredService<ScannerManager>().Start();   // resumes a scan that was running before a restart
 app.MapFallbackToFile("index.html");

@@ -261,6 +261,8 @@ public sealed class Trader
     private readonly CancellationTokenSource _cts = new(); private Task? _task; private readonly List<string> _log = new();
     private double _lastPrice, _mark, _target, _dayStart; private DateTime _dayStartDate, _lastBar, _markAt; private string _state = "starting", _markErr = "";
     private readonly Func<CancellationToken, Task<double>> _price;
+    public ProtectionSegment[] ProtectionLevels() =>
+    Protection.MarkLive(Protection.Snapshot(_strat, 40), FillsCopy().Sum(f => f.Side == "buy" ? f.Qty : -f.Qty));   // the last 40 trades; the open one is flagged "live" only when the account really holds that position
     /// <summary>How often the live price is refreshed (the strategy itself still decides only when a candle closes).</summary>
     public int TickSeconds { get; set; } = 5;
     private double Mark => _mark > 0 ? _mark : _lastPrice;
@@ -308,7 +310,7 @@ public sealed class Trader
     private readonly string _reqJson; private long? _posOpenedAt; private string _lastSaved = "";
     private readonly object _persistLock = new(); private readonly SemaphoreSlim _execLock = new(1, 1);
     public FillRow[] FillRows(int last = 80) => FillPnl.Compute(FillsCopy()).TakeLast(last).ToArray();   // fee and profit per order
-    public ProtectionSegment[] ProtectionLevels() => Protection.Snapshot(_strat, 40);   // the last 40 protected trades, safe to read while the trader runs
+    //public ProtectionSegment[] ProtectionLevels() => Protection.Snapshot(_strat, 40);   // the last 40 protected trades, safe to read while the trader runs
     public Trader(TraderConfig cfg, Func<int, CancellationToken, Task<List<Candle>>> fetch, CoinSwitchClient? cs, Func<IStrategy> factory, double band,
         Func<CancellationToken, Task<double>>? priceFeed = null, string requestJson = "", ExecutorState? restore = null, long? posOpenedAt = null)
     {

@@ -12,7 +12,9 @@ export function SankeyChart({ nodes, links, fmt, width = 360, height = 250, text
     nodes: SNode[]; links: SLink[]; fmt: (v: number) => string; width?: number; height?: number; text?: string; halo?: string
 }) {
     const padX = 4, padY = 6, labelRoom = 0
-    const g = useMemo(() => layoutSankey(nodes, links, width - 2 * padX - labelRoom, height - 2 * padY, { nodeWidth: 10, gap: 16 }), [nodes, links, width, height])
+    const perCol = Math.max(...Object.values(nodes.reduce((a, n) => { a[n.col] = (a[n.col] ?? 0) + 1; return a }, {} as Record<number, number>)), 0)
+    const compactLabels = perCol > 6                                        // many nodes in a column: one-line labels with a fixed gap so they never overlap
+    const g = useMemo(() => layoutSankey(nodes, links, width - 2 * padX - labelRoom, height - 2 * padY, { nodeWidth: 10, gap: compactLabels ? 15 : 16 }), [nodes, links, width, height, compactLabels])
     if (g.nodes.length === 0) return null
     const last = Math.max(...g.nodes.map(n => n.col))
     return (
@@ -20,8 +22,14 @@ export function SankeyChart({ nodes, links, fmt, width = 360, height = 250, text
             <g transform={`translate(${padX},${padY})`}>
                 {g.links.map((l, i) => <path key={i} d={l.d} fill="none" stroke={l.color} strokeOpacity={0.35} strokeWidth={Math.max(1, l.w)}><title>{`${g.nodes.find(n => n.id === l.source)?.label} \u2192 ${g.nodes.find(n => n.id === l.target)?.label}: ${fmt(l.value)}`}</title></path>)}
                 {g.nodes.map(n => {
-                    const right = n.col === last && last > 0                       // the last column labels sit to the left of the node, the others to the right
+                    const mid = n.col > 0 && n.col < last
+                    const right = (n.col === last && last > 0) || (compactLabels && mid)     // the last column's labels sit to the left of the node, the others to the right (middle ones go left too when the diagram is crowded)
                     const tx = right ? n.x - 5 : n.x + 15, cy = n.y + n.h / 2
+                    if (compactLabels && n.h < 40) return (                       // one line: label (and small extra) then the value
+                        <g key={n.id}>
+                            <rect x={n.x} y={n.y} width={10} height={Math.max(1.5, n.h)} fill={n.color} rx={2} />
+                            <text x={tx} y={cy + 4} textAnchor={right ? 'end' : 'start'} fontSize={11} fill={text} stroke={halo} strokeWidth={3} paintOrder="stroke" fontFamily="system-ui, sans-serif">{n.label}{n.sub ? ` \u00b7 ${n.sub}` : ''} <tspan fontWeight={600} fill={n.color}>{fmt(n.value)}</tspan></text>
+                        </g>)
                     return (
                         <g key={n.id}>
                             <rect x={n.x} y={n.y} width={10} height={Math.max(1, n.h)} fill={n.color} rx={2} />

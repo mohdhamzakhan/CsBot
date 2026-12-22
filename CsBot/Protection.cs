@@ -66,6 +66,13 @@ public static class Protection
     }
 
     /// <summary>The protected trades (entry, stop, take profit, trailing stop) of a strategy, or none if it is not protected. Used by the chart.</summary>
+    /// <summary>Marks the open trade as a real position when the account holds a position on the same side. The chart labels only those on the price axis.</summary>
+    public static ProtectionSegment[] MarkLive(ProtectionSegment[] segs, double netUnits)
+    {
+        foreach (var g in segs) if (g.T1 == 0) g.Live = Math.Abs(netUnits) > 1e-9 && Math.Sign(netUnits) == g.Dir;
+        return segs;
+    }
+
     public static ProtectionSegment[] Snapshot(IStrategy? s, int last = 400) => s is ProtectedStrategy ps ? ps.Segments(last) : Array.Empty<ProtectionSegment>();
 
     /// <summary>Wraps a factory so every strategy it builds is protected. No limits set = the factory is returned untouched.</summary>
@@ -89,6 +96,7 @@ public sealed class ProtectionSegment
     public double ExitPrice { get; set; }
     public long PartT { get; set; }              // candle where part of the position was sold at the take profit (0 = none)
     public double PartPx { get; set; }           // the price that part was sold at (the candle's close: the bot acts on candle closes)
+    public bool Live { get; set; }               // set by the trader: this open trade is a REAL position the account holds (not just the strategy's own bookkeeping)
     public List<double[]> Trail { get; set; } = new();   // [time, trailing-stop level], one per candle while open (empty when no trailing stop)
 }
 

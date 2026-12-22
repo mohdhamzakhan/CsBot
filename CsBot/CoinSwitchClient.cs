@@ -303,6 +303,58 @@ public sealed class CoinSwitchClient : IDisposable
         using var d = await SendAsync(HttpMethod.Delete, "/trade/api/v2/futures/order", null,
             new Dictionary<string, object> { ["exchange"] = FuturesExchange, ["order_id"] = orderId }, ct);
     }
+    // ---------------- market-wide data for the Market tab ----------------
+    public async Task<JsonElement> FuturesAllPairsTickerAsync(CancellationToken ct = default)
+    {
+        var query = new List<KeyValuePair<string, string>>
+    {
+        new("exchange", FuturesExchange)
+    };
+
+        using var d = await SendAsync(
+            HttpMethod.Get,
+            "/trade/api/v2/futures/all-pairs/ticker",
+            query,
+            null,
+            ct);
+
+        return Data(d);
+    }
+    public async Task<JsonElement> FuturesTradesAsync(string symbol, CancellationToken ct = default)
+    {
+        var query = new List<KeyValuePair<string, string>>
+    {
+        new("exchange", FuturesExchange),
+        new("symbol", symbol)
+    };
+
+        using var d = await SendAsync(
+            HttpMethod.Get,
+            "/trade/api/v2/futures/trades",
+            query,
+            null,
+            ct);
+
+        return Data(d);
+    }
+    public async Task<JsonElement> FuturesOrderBookAsync(string symbol, CancellationToken ct = default)
+    {
+        var query = new List<KeyValuePair<string, string>>
+    {
+        new("exchange", FuturesExchange),
+        new("symbol", symbol),
+        new("l2Orderbook", "true")
+    };
+
+        using var d = await SendAsync(
+            HttpMethod.Get,
+            "/trade/api/v2/futures/order_book",
+            query,
+            null,
+            ct);
+
+        return Data(d);
+    }
 
 
     public void Dispose() => _http.Dispose();

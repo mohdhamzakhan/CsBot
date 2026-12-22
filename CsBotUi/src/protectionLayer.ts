@@ -7,6 +7,7 @@ export type ProtSeg = {
     exit: string                    // 'stop' | 'take' | 'trail' | 'signal' | '' (open)
     exitPrice: number; trail: number[][]   // trail: [time, trailing-stop level] once per candle
     partT?: number; partPx?: number        // a partial take profit: the candle and price at which part of the position was sold (0 / missing = none)
+    live?: boolean                         // the server says this open trade is a REAL position held by the account
 }
 
 export const PROT_COLORS = { entry: '#8793ab', stop: '#ef5350', take: '#26a69a', trail: '#f5a623', signal: '#8793ab' }
@@ -117,7 +118,7 @@ export function addProtectionSeries(chart: IChartApi, main: ISeriesApi<'Candlest
             prim.segs = segs; prim.lastTime = lastTime; prim.refresh()
             clearLines()
             const open = segs.find(g => g.t1 === 0)               // the trade that is open right now: label its levels on the price axis
-            if (!open || !labelOpen) return
+            if (!open || !(labelOpen || open.live === true)) return         // label the open trade only when it is a real position
             const add = (price: number, color: string, title: string) => { if (price > 0) lines.push(main.createPriceLine({ price, color, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title })) }
             add(open.stop, PROT_COLORS.stop, 'stop loss'); add(open.take, PROT_COLORS.take, 'take profit')
             const tl = open.trail.length ? open.trail[open.trail.length - 1][1] : 0
