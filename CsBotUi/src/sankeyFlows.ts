@@ -18,11 +18,11 @@ export function moneyFlows(rows: FillRow[]) {
     }
     const fees = feeOpen + feeClose, net = wins - losses - fees
     const nodes: SNode[] = [
-        { id: 'wins', label: 'Winning closes', col: 0, color: SK.green },
-        { id: 'cap', label: 'From your capital', col: 0, color: SK.grey },
-        { id: 'loss', label: 'Losing closes', col: 1, color: SK.red },
-        { id: 'fees', label: 'Fees', col: 1, color: SK.amber, sub: `opening ${feeOpen.toFixed(2)} \u00b7 closing ${feeClose.toFixed(2)}` },
-        { id: 'net', label: 'Profit kept', col: 1, color: SK.blue },
+        { id: 'wins', label: 'Wins', col: 0, color: SK.green, sub: 'winning closes' },
+        { id: 'cap', label: 'Capital', col: 0, color: SK.grey, sub: 'covers the shortfall' },
+        { id: 'loss', label: 'Losses', col: 1, color: SK.red, sub: 'losing closes' },
+        { id: 'fees', label: 'Fees', col: 1, color: SK.amber, sub: 'all orders' },
+        { id: 'net', label: 'Kept', col: 1, color: SK.blue, sub: 'profit kept' },
     ]
     const links: SLink[] = []
     const sinks: [string, number][] = [['loss', losses], ['fees', fees], ...(net > 0 ? [['net', net] as [string, number]] : [])]
@@ -37,8 +37,8 @@ export function moneyFlows(rows: FillRow[]) {
 /** How the strategy's own trades ended, as counts: trades -> how they ended -> profit or loss. Open trades are left out. */
 export function tradeFlows(segs: ProtSeg[]) {
     const closed = segs.filter(g => g.t1 > 0 && g.exit)
-    const kinds: [string, string, string][] = [['take', 'Take profit', SK.green], ['trail', 'Trailing stop', SK.amber], ['stop', 'Stop loss', SK.red], ['signal', 'Strategy exit', SK.blue]]
-    const nodes: SNode[] = [{ id: 'all', label: 'Closed trades', col: 0, color: SK.grey }, ...kinds.map(([id, label, color]) => ({ id, label, col: 1, color })),
+    const kinds: [string, string, string][] = [['take', 'Take profit', SK.green], ['trail', 'Trail stop', SK.amber], ['stop', 'Stop loss', SK.red], ['signal', 'Strategy', SK.blue]]
+    const nodes: SNode[] = [{ id: 'all', label: 'Trades', col: 0, color: SK.grey, sub: 'closed' }, ...kinds.map(([id, label, color]) => ({ id, label, col: 1, color })),
     { id: 'win', label: 'Profit', col: 2, color: SK.green }, { id: 'lose', label: 'Loss', col: 2, color: SK.red }]
     const links: SLink[] = []
     const count: Record<string, { win: number; lose: number }> = {}

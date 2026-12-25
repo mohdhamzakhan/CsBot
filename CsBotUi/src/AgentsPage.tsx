@@ -7,6 +7,7 @@ import type { AgentRow, AgentsSnap } from './agentsApi'
 import AgentChart from './AgentChart'
 import RiskDesk from './RiskDesk'
 import ScannerPanel from './ScannerPanel'
+import FlowPanel from './FlowPanel'
 import { DAYS_FOR, TIMEFRAMES } from './TopBar'
 import ProtectionFields, { activeProtect } from './ProtectionFields'
 import type { Protect } from './ProtectionFields'
@@ -292,7 +293,7 @@ export default function AgentsPage({ onBack }: { onBack: () => void }) {
     const [dlg, setDlg] = useState(false)
     const [lv, setLv] = useState<LiveTick | null>(null)
     const [busy, setBusy] = useState(false)
-    const [tab, setTab] = useState<'agents' | 'scanner'>('agents')
+    const [tab, setTab] = useState<'agents' | 'scanner' | 'market'>('agents')
     const [narrow, setNarrow] = useState(window.innerWidth <= 700)
     const now = useNow()
 
@@ -368,7 +369,7 @@ export default function AgentsPage({ onBack }: { onBack: () => void }) {
                 <button className="a-btn tiny" onClick={onBack} aria-label="Back to the workbench">&larr; Workbench</button>
                 <div className="a-logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4" /></svg></div>
                 <div className="a-brand"><b>ASTRA</b><small>/ agent terminal &middot; {agents.length} agent{agents.length === 1 ? '' : 's'}</small></div>
-                <nav className="a-nav"><button className={tab === 'agents' ? 'on' : ''} onClick={() => setTab('agents')}>Agents</button><button className={tab === 'scanner' ? 'on' : ''} onClick={() => setTab('scanner')}>Scanner</button></nav>
+                <nav className="a-nav"><button className={tab === 'agents' ? 'on' : ''} onClick={() => setTab('agents')}>Agents</button><button className={tab === 'scanner' ? 'on' : ''} onClick={() => setTab('scanner')}>Scanner</button><button className={tab === 'market' ? 'on' : ''} onClick={() => setTab('market')}>Market</button></nav>
                 <div className="a-spacer" />
                 <span className="a-mode"><i />PAPER TRADING</span>
                 <div className="a-clock"><b>{utc}</b><small>UTC / SESSION {session}</small></div>
@@ -386,7 +387,7 @@ export default function AgentsPage({ onBack }: { onBack: () => void }) {
             <div className="a-wrap">
                 {err && <div className="a-err">{err}</div>}
 
-                {tab === 'scanner' ? <ScannerPanel onPromoted={load} /> : <>
+                {tab === 'market' ? <FlowPanel /> : tab === 'scanner' ? <ScannerPanel onPromoted={load} /> : <>
                     {snap && agents.length === 0 && (
                         <div className="a-hero">
                             <h2>No agents running</h2>

@@ -106,7 +106,7 @@ class ProtPrimitive implements ISeriesPrimitive<Time> {
 }
 
 /** Adds the entry / stop loss / take profit / trailing stop layer to a chart. Call set() whenever the trades or the newest candle change. */
-export function addProtectionSeries(chart: IChartApi, main: ISeriesApi<'Candlestick'>) {
+export function addProtectionSeries(_chart: IChartApi, main: ISeriesApi<'Candlestick'>) {   // _chart is kept so existing callers do not change; the layer attaches to the candle series
     const prim = new ProtPrimitive()
     main.attachPrimitive(prim)
     let lines: IPriceLine[] = []

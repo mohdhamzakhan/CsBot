@@ -22,9 +22,9 @@ export function moneyByCoin(coins: CoinRow[], top = 10) {
     const up = (c: CoinRow) => c.changePct >= 0
     const sum = (l: CoinRow[]) => l.reduce((a, c) => a + c.turnover, 0)
     const nodes: SNode[] = [
-        { id: 'all', label: 'Futures turnover, 24h', col: 0, color: SK.grey },
-        { id: 'up', label: 'Rising coins', col: 1, color: SK.green },
-        { id: 'down', label: 'Falling coins', col: 1, color: SK.red },
+        { id: 'all', label: 'Turnover', col: 0, color: SK.grey, sub: 'last 24 hours' },
+        { id: 'up', label: 'Rising', col: 1, color: SK.green, sub: 'up 24h' },
+        { id: 'down', label: 'Falling', col: 1, color: SK.red, sub: 'down 24h' },
     ]
     const links: SLink[] = [
         { source: 'all', target: 'up', value: sum(sorted.filter(up)), color: SK.green },
@@ -33,10 +33,10 @@ export function moneyByCoin(coins: CoinRow[], top = 10) {
     const ru = rest.filter(up), rd = rest.filter(c => !up(c))
     const group = (isUp: boolean, others: CoinRow[]) => {                         // rising coins sit above falling ones, matching the two middle nodes, so ribbons cross as little as possible
         for (const c of main.filter(c => up(c) === isUp)) {
-            nodes.push({ id: 'c:' + c.coin, label: `${c.coin} ${pct(c.changePct)}`, col: 2, color: isUp ? SK.green : SK.red })
+            nodes.push({ id: 'c:' + c.coin, label: c.coin, sub: pct(c.changePct), col: 2, color: isUp ? SK.green : SK.red })
             links.push({ source: isUp ? 'up' : 'down', target: 'c:' + c.coin, value: c.turnover, color: isUp ? SK.green : SK.red })
         }
-        if (others.length) { const id = isUp ? 'oth-up' : 'oth-down'; nodes.push({ id, label: `${others.length} other ${isUp ? 'rising' : 'falling'}`, col: 2, color: isUp ? SK.green : SK.red }); links.push({ source: isUp ? 'up' : 'down', target: id, value: sum(others), color: isUp ? SK.green : SK.red }) }
+        if (others.length) { const id = isUp ? 'oth-up' : 'oth-down'; nodes.push({ id, label: isUp ? 'Other \u2191' : 'Other \u2193', sub: `${others.length} coins`, col: 2, color: isUp ? SK.green : SK.red }); links.push({ source: isUp ? 'up' : 'down', target: id, value: sum(others), color: isUp ? SK.green : SK.red }) }
     }
     group(true, ru); group(false, rd)
     const total = sum(sorted), rising = sum(sorted.filter(up))
@@ -58,14 +58,18 @@ export function buyersSellers(detail: CoinFlow[], top = 12) {
         .map(f => ({ f, ...perMinute(f) })).sort((a, b) => (b.buy + b.sell) - (a.buy + a.sell)).slice(0, top)
     const buyTotal = rows.reduce((a, r) => a + r.buy, 0), sellTotal = rows.reduce((a, r) => a + r.sell, 0)
     const nodes: SNode[] = [
-        { id: 'buy', label: 'Buyers (taker buys)', col: 0, color: SK.green },
-        { id: 'sell', label: 'Sellers (taker sells)', col: 0, color: SK.red },
+        { id: 'buy', label: 'Buyers', col: 0, color: SK.green, sub: 'taker buys' },
+        { id: 'sell', label: 'Sellers', col: 0, color: SK.red, sub: 'taker sells' },
+        { id: 'v-buy', label: 'Buy side', col: 2, color: SK.green, sub: 'buyers ahead' },
+        { id: 'v-even', label: 'Even', col: 2, color: SK.grey, sub: 'balanced' },
+        { id: 'v-sell', label: 'Sell side', col: 2, color: SK.red, sub: 'sellers ahead' },
     ]
     const links: SLink[] = []
     for (const r of rows) {
         const coin = r.f.symbol.replace(/USDT$/, ''), net = (r.buy - r.sell) / (r.buy + r.sell)
-        nodes.push({ id: 'c:' + coin, label: coin, col: 1, color: net > 0.1 ? SK.green : net < -0.1 ? SK.red : SK.grey, sub: `${Math.round(100 * r.buy / (r.buy + r.sell))}% buying` })
-        links.push({ source: 'buy', target: 'c:' + coin, value: r.buy, color: SK.green }, { source: 'sell', target: 'c:' + coin, value: r.sell, color: SK.red })
+        const verdict = net > 0.1 ? 'v-buy' : net < -0.1 ? 'v-sell' : 'v-even', vcolor = net > 0.1 ? SK.green : net < -0.1 ? SK.red : SK.grey
+        nodes.push({ id: 'c:' + coin, label: coin, col: 1, color: vcolor, sub: `${Math.round(100 * r.buy / (r.buy + r.sell))}% buy` })
+        links.push({ source: 'buy', target: 'c:' + coin, value: r.buy, color: SK.green }, { source: 'sell', target: 'c:' + coin, value: r.sell, color: SK.red }, { source: 'c:' + coin, target: verdict, value: r.buy + r.sell, color: vcolor })
     }
     return { nodes, links, buyTotal, sellTotal, coins: rows.length }
 }
